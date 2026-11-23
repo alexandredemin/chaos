@@ -257,6 +257,15 @@ class AIControl
 
         if(this.traffic.beforeStep(unit)) return;
 
+        // Finish an assembly MOVE_TO immediately after the actual physical step.
+        // This hands the unit to HOLD before any further tactical planning.
+        const currentOrder=this.getOrder(unit);
+        if(AIOrder.is(currentOrder,'move_to')&&this.navigator.reached(unit,currentOrder))
+        {
+            if(this.completeMoveToOrder(unit,currentOrder))
+                {if(unit.aiControl)unit.aiControl.macroMove=null;}
+        }
+
         // Unit.onCallback() fires after every physical tile step. Keep following the
         // chosen A* route until the tactical MOVE macro-action reaches its endpoint.
         if(unit.aiControl && unit.aiControl.macroMove != null)
@@ -564,7 +573,7 @@ class AIControl
 	getHoldTacticalGoal(unit,order)
 	{
 		const assignment=this.holdCoordinator.ensureAssignment(unit,order);
-		const focus=AIOrder.state(order).focusTarget;
+		const focus=AIOrder.state(order).areaMode==='assembly'?null:AIOrder.state(order).focusTarget;
 		const area=this.holdCoordinator.getArea(order);
 		if(focus&&!focus.died&&this.isUnitKnown(focus)&&area?.contains(focus.mapX,focus.mapY))
 			return[focus.mapX,focus.mapY];
@@ -690,7 +699,7 @@ class AIControl
         const order=tacticalState.order||null;
         const orderType=AIOrder.type(order);
         const strategicGoal=AIOrder.goal(order);
-        if(orderType==='move_to'&&strategicGoal&&unit.mapX===strategicGoal[0]&&unit.mapY===strategicGoal[1])
+        if(orderType==='move_to'&&strategicGoal&&this.navigator.reached(unit,order))
         {
             this.completeMoveToOrder(unit,order);
             console.log(unit.config.name+' MOVE_TO completed at '+unit.mapX+','+unit.mapY);
@@ -1692,7 +1701,10 @@ class AIControl
         const old=ai.order,same=AIOrder.type(old)===type&&AIOrder.target(old)===target&&
             AIOrder.reason(old)===AIOrder.reason(order)&&
             ((type!=='move_to'&&type!=='hold')||String(AIOrder.targetPos(old))===String(targetPos))&&
-            (type!=='hold'||(AIOrder.state(old).areaMode===AIOrder.state(order).areaMode&&AIOrder.state(old).radius===AIOrder.state(order).radius&&AIOrder.state(old).zoneId===AIOrder.state(order).zoneId));
+            (type!=='move_to'||AIOrder.moveRadius(old)===AIOrder.moveRadius(order)&&AIOrder.state(old)?.assemblyKey===AIOrder.state(order)?.assemblyKey&&
+                AIOrder.state(old)?.areaVersion===AIOrder.state(order)?.areaVersion)&&
+            (type!=='hold'||(AIOrder.state(old).areaMode===AIOrder.state(order).areaMode&&AIOrder.state(old).radius===AIOrder.state(order).radius&&AIOrder.state(old).zoneId===AIOrder.state(order).zoneId&&
+                AIOrder.state(old).assemblyKey===AIOrder.state(order).assemblyKey));
         if(!same)
         {
             ai.macroMove=null;
@@ -1717,7 +1729,8 @@ class AIControl
 
     setMoveToOrder(unit,position,options={})
     {
-        return this.setOrder(unit,AIOrder.create('move_to',null,position,options));
+        return this.setOrder(unit,AIOrder.create('move_to',null,position,{...options,
+            state:{...(options.state||{}),radius:Math.max(0,options.radius??options.state?.radius??0)}}));
     }
 
     setHoldOrder(unit,position,options={})
@@ -1729,10 +1742,15 @@ class AIControl
     completeMoveToOrder(unit,order)
     {
         const pos=AIOrder.targetPos(order);
-        if(!pos||unit.mapX!==pos[0]||unit.mapY!==pos[1])return false;
-        AIOrder.state(order).completed=true;
+        if(!pos||!this.navigator.reached(unit,order))return false;
+        const state=AIOrder.state(order);state.completed=true;
         const ai=this.ensureUnitAIControl(unit);
-        if(ai.order===order)this.setMainTarget(unit,null,null,null,null);
+        if(ai.order===order)
+        {
+            const planner=this.getStrategicPlannerName?.()==='graph'?this.getStrategicPlanner():null;
+            if(state.assemblyKey&&planner?.onAssemblyArrival?.(unit,order))return true;
+            this.setMainTarget(unit,null,null,null,null);
+        }
         return true;
     }
 

@@ -52,6 +52,7 @@
     <script type="text/javascript" src="Html/aicontrol/aistrategicgeometry.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aitopologygraph.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aitopologyruntime.js"></script>
+    <script type="text/javascript" src="Html/aicontrol/aiassemblyplanner.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aigraphstrategicplanner.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aitest.js"></script>
     <script type="text/javascript" src="Html/aicontrol/behaviors.js"></script>
@@ -952,6 +953,9 @@
                 control: p.control,
                 isIndependent: p.isIndependent === true,
                 independentFactionId: p.independentFactionId || null,
+                strategicPlanner: p.aiControl?.getStrategicPlannerName?.()||'legacy',
+                graphS1: p.aiControl?.getStrategicPlannerName?.()==='graph'
+                    ?p.aiControl.getStrategicPlanner().exportState():null,
                 fogExplored: playerUsesFogOfWar(p) && p.fogExplored
                 ? p.fogExplored.map(row => row.map(v => v ? 1 : 0))
                 : null,

@@ -4,10 +4,11 @@
 
 class AIHoldArea
 {
-	constructor(ai,center,mode,radius,config=AI_HOLD_CONFIG,zoneMask=null,zoneId=null)
+	constructor(ai,center,mode,radius,config=AI_HOLD_CONFIG,zoneMask=null,zoneId=null,allowedCells=null)
 	{
 		this.ai=ai;this.center=center;this.mode=mode;this.radius=radius;this.config=config;
 		this.zoneMask=zoneMask;this.zoneId=zoneId;
+        this.allowedCells=allowedCells?new Set(allowedCells.map(k=>Array.isArray(k)?this.key(k[0],k[1]):k)):null;
 		this.cells=[];this.keys=new Set();this.entries=[];this.entryBand=[];
 		this.fireMasks=new Map();this.meleeMasks=new Map();this.fireProtection=new Map();this.externalExposure=new Map();this.meleeProtection=new Map();
 		this.unitScores=new WeakMap();
@@ -25,6 +26,7 @@ class AIHoldArea
 		const [cx,cy]=this.center;
 		if(!this.passable(cx,cy))return;
         if(this.mode==='graphZone'&&(!this.zoneMask||this.zoneMask[this.key(cx,cy)]!==this.zoneId))return;
+        if(this.mode==='assembly'&&!this.allowedCells?.has(this.key(cx,cy)))return;
 		const room=this.mode==='room'&&typeof ScenarioEvents!=='undefined'?ScenarioEvents.getRoomAt(cx,cy):null;
 		this.room=room||null;
 		const queue=[[cx,cy,0]],seen=new Set([this.key(cx,cy)]);
@@ -38,11 +40,12 @@ class AIHoldArea
 				const nx=x+dx,ny=y+dy,nk=this.key(nx,ny);
 				if(seen.has(nk)||!this.passable(nx,ny))continue;
                 if(this.mode==='graphZone'&&(Math.abs(dx)+Math.abs(dy)!==1||this.zoneMask[nk]!==this.zoneId))continue;
+                if(this.mode==='assembly'&&(Math.abs(dx)+Math.abs(dy)!==1||!this.allowedCells?.has(nk)))continue;
 				if(room)
 				{
 					if(ScenarioEvents.getRoomAt(nx,ny)!==room)continue;
 				}
-				else if(this.mode!=='graphZone'&&dist>=this.radius)continue;
+				else if(this.mode!=='graphZone'&&this.mode!=='assembly'&&dist>=this.radius)continue;
 				seen.add(nk);queue.push([nx,ny,dist+1]);
 			}
 		}
@@ -231,6 +234,7 @@ class AIHoldCoordinator
 	{
 		const pos=AIOrder.targetPos(order),s=AIOrder.state(order);
 		if(!pos)return null;
+        if(s.areaMode==='assembly'&&s.assemblyKey)return 'assembly:'+s.assemblyKey;
         if(s.areaMode==='graphZone'&&Number.isInteger(s.zoneId))return 'graphZone:'+s.zoneId;
 		if(s.areaMode==='room'&&typeof ScenarioEvents!=='undefined')
 		{
@@ -250,8 +254,8 @@ class AIHoldCoordinator
             const zone=graph?.zones.find(z=>z.id===s.zoneId);
             if(s.areaMode==='graphZone'&&(!zone||!graph.areaZone))return null;
             const center=s.areaMode==='graphZone'?[zone.x,zone.y]:pos;
-			this.areas.set(key,new AIHoldArea(this.ai,center,s.areaMode==='graphZone'?'graphZone':s.areaMode==='room'?'room':'radius',
-                s.radius||this.config.defaultRadius,this.config,graph?.areaZone||null,s.zoneId||null));
+			this.areas.set(key,new AIHoldArea(this.ai,center,s.areaMode==='assembly'?'assembly':s.areaMode==='graphZone'?'graphZone':s.areaMode==='room'?'room':'radius',
+                s.radius||this.config.defaultRadius,this.config,graph?.areaZone||null,s.zoneId||null,s.allowedCells||null));
 		}
 		return this.areas.get(key);
 	}
@@ -407,7 +411,7 @@ class AIHoldCoordinator
 		const assignment=group.assignments.get(unit)||null;
 		const state=AIOrder.state(order);state.assignment=assignment?{...assignment}:null;
 		// Focus can change in the middle of a turn; geometry / slots remain frozen.
-		this.assignFocus(group);state.focusTarget=group.focus.get(unit)||null;
+		this.assignFocus(group);state.focusTarget=state.areaMode==='assembly'?null:group.focus.get(unit)||null;
 		return assignment;
 	}
 	getContext(unit,order)

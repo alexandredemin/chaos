@@ -281,6 +281,26 @@ var GameScene = new Phaser.Class({
         }
         for (let ud of savedGame.units) Unit.deserialize(ud, this, playersMap);
         for (let ed of savedGame.entities) Entity.deserialize(ed, this);
+        // Graph S1 operations must survive save/load, including one-time WAIT
+        // usage and the frozen assault roster. Reconstruct unit references only
+        // AFTER every entity and unit exists.
+        const byId=new Map(units.map(u=>[u.id,u]));
+        for(const stored of savedGame.units||[])
+        {
+            const unit=byId.get(stored.id),data=stored.aiOrder;
+            if(!unit||!data||!unit.player?.aiControl?.setOrder)continue;
+            const target=data.targetId!=null?byId.get(data.targetId):null;
+            if(data.type==='engage'&&!target)continue;
+            unit.player.aiControl.setOrder(unit,AIOrder.create(data.type,target,data.targetPos,
+                {reason:data.reason,state:data.state||{}}));
+        }
+        for(const p of savedGame.players||[])
+        {
+            const ai=playersMap[p.name]?.aiControl;
+            if(!ai?.setStrategicPlanner||p.strategicPlanner!=='graph')continue;
+            ai.setStrategicPlanner('graph');
+            ai.getStrategicPlanner().restoreState(p.graphS1);
+        }
     },
 
     loadMapFromSave: function(savedMap) {

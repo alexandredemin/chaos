@@ -32,6 +32,12 @@ class Unit extends BaseUnit
             abilities: clone(this.abilities),
             playerName: this.player.name,
             independentAI: clone(this.independentAI || null),
+            aiOrder:this.aiControl?.order&&typeof AIOrder!=='undefined'&&this.aiControl.order.state?.graphGoalKey
+                ?{type:AIOrder.type(this.aiControl.order),reason:AIOrder.reason(this.aiControl.order),
+                    targetId:AIOrder.target(this.aiControl.order)?.id??null,
+                    targetPos:AIOrder.targetPos(this.aiControl.order),
+                    state:JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(AIOrder.state(this.aiControl.order))
+                        .filter(([k])=>['graphGoalKey','graphGoalType','assemblyKey','allowedCells','radius','areaMode','zoneId','areaVersion'].includes(k)))))}:null,
             states: this.states.map(s => s.serialize())
         };
     }

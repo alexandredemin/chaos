@@ -53,12 +53,66 @@ class AIMoveToNavigator
 		return this.config.riskScale*p.danger/Math.max(.01,p.goal);
 	}
 
+    // A radius MOVE_TO is a connected reachability region, not a geometric
+    // shortcut through a wall. The assembly order may supply a frozen subset.
+    areaCells(unit,order)
+    {
+        const goal=AIOrder.targetPos(order),state=AIOrder.state(order),radius=AIOrder.moveRadius(order);
+        if(!goal)return[];
+        if(!radius)return [goal];
+        if(Array.isArray(state.allowedCells)&&state.allowedCells.length)
+            return state.allowedCells.map(k=>Array.isArray(k)?k:[k%map.width,Math.floor(k/map.width)]).filter(c=>
+                !AICellPolicy.assess(unit,c[0],c[1]).blocked);
+        const [cx,cy]=goal,seen=new Set([this.key(cx,cy)]),queue=[[cx,cy,0]],cells=[];
+        for(let i=0;i<queue.length;i++)
+        {
+            const [x,y,d]=queue[i];
+            if(x<0||y<0||x>=map.width||y>=map.height||AICellPolicy.assess(unit,x,y).blocked)continue;
+            cells.push([x,y]);if(d>=radius)continue;
+            for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]])
+            {
+                const nx=x+dx,ny=y+dy;
+                if(nx<0||ny<0||nx>=map.width||ny>=map.height)continue;
+                const k=this.key(nx,ny);if(seen.has(k))continue;
+                seen.add(k);queue.push([nx,ny,d+1]);
+            }
+        }
+        return cells;
+    }
+    reached(unit,order)
+    {
+        return this.areaCells(unit,order).some(([x,y])=>unit.mapX===x&&unit.mapY===y);
+    }
+    routeToArea(unit,order,profile)
+    {
+        const start=[unit.mapX,unit.mapY],radius=AIOrder.moveRadius(order),goal=AIOrder.targetPos(order);
+        if(!radius)
+        {
+            const path=this.findPath(unit,start,goal,this.riskWeight(profile));
+            return path?{route:path,finish:goal}:null;
+        }
+        const cells=this.areaCells(unit,order),risk=this.riskWeight(profile);
+        let best=null;
+        // Prefer the least costly legal entry, not the occupied or inaccessible center.
+        for(const finish of cells)
+        {
+            const occupant=getUnitAtMap(finish[0],finish[1]);
+            if(occupant&&occupant!==unit&&!occupant.died)continue;
+            const route=this.findPath(unit,start,finish,risk);
+            if(!route)continue;
+            if(!best||route.cost<best.route.cost||route.cost===best.route.cost&&route.cells.length<best.route.cells.length)
+                best={route,finish};
+        }
+        return best;
+    }
+
 	build(unit,order,profile)
 	{
 		const goal=AIOrder.targetPos(order),start=[unit.mapX,unit.mapY];
 		if(!goal)return null;
-		const route=this.findPath(unit,start,goal,this.riskWeight(profile));
-		if(!route)return null;
+		const selection=this.routeToArea(unit,order,profile);
+        if(!selection)return null;
+        const {route,finish}=selection;
 		const stride=Math.max(1,Math.round(this.fullMove(unit)*this.config.waypointTurns));
 		const waypoints=[];
 		for(let i=stride-1;i<route.cells.length-1;i+=stride)
@@ -68,7 +122,7 @@ class AIMoveToNavigator
 			if(!waypoints.length&&this.physicalDistance(unit,start,[x,y])<this.fullMove(unit))continue;
 			waypoints.push({x,y});
 		}
-		waypoints.push({x:goal[0],y:goal[1]});
+		waypoints.push({x:finish[0],y:finish[1]});
 		let from=start;
 		for(const wp of waypoints)
 		{
@@ -76,7 +130,7 @@ class AIMoveToNavigator
 			from=[wp.x,wp.y];
 		}
 		return{
-			goal:[...goal],profile,waypoints,index:0,turnStamp:this.turnStamp(),
+			goal:[...goal],finish:[...finish],radius:AIOrder.moveRadius(order),areaVersion:AIOrder.state(order)?.areaVersion,profile,waypoints,index:0,turnStamp:this.turnStamp(),
 			version:1,origin:start
 		};
 	}
@@ -100,11 +154,12 @@ class AIMoveToNavigator
 	ensure(unit,order,profile)
 	{
 		if(!AIOrder.is(order,'move_to'))return null;
+        if(this.reached(unit,order))return {waypoints:[{x:unit.mapX,y:unit.mapY}],index:0};
 		const state=AIOrder.state(order),goal=AIOrder.targetPos(order);
 		if(!goal||!Number.isInteger(goal[0])||!Number.isInteger(goal[1]))return null;
 		let nav=state.navigation;
 		const changed=!nav||!Array.isArray(nav.waypoints)||!nav.waypoints.length||
-			nav.goal?.[0]!==goal[0]||nav.goal?.[1]!==goal[1]||nav.profile!==profile;
+			nav.goal?.[0]!==goal[0]||nav.goal?.[1]!==goal[1]||nav.radius!==AIOrder.moveRadius(order)||nav.areaVersion!==state.areaVersion||nav.profile!==profile;
 		if(changed)
 		{
 			nav=this.build(unit,order,profile);state.navigation=nav;

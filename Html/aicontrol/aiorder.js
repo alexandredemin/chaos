@@ -42,6 +42,7 @@ class AIOrder
 		if(target!=null&&!target.died)return[target.mapX,target.mapY];
 		return this.targetPos(order);
 	}
+	static moveRadius(order){return this.type(order)==='move_to'?Math.max(0,this.state(order)?.radius||0):0;}
 	static is(order,type)
 	{
 		if(type==='attack'||type==='intercept'||type==='cleanup')

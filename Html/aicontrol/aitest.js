@@ -1155,7 +1155,10 @@ const AITest = {
             const live=planner.goalReport(g),ratio=Math.round(live.supplyRatio*100);
             lines.push(g.type+' Z'+g.zoneId+' '+g.status+' value='+g.value.toFixed(1)+
                 ' strength='+live.effective.toFixed(1)+'/'+g.required.toFixed(1)+
-                (g.status==='EXECUTING'?' supply='+ratio+'%':' ready='+Math.round(g.readiness*100)+'%')+
+                (['ASSAULT','EXECUTING'].includes(g.phase||g.status)?' supply='+ratio+'%':' ready='+Math.round(g.readiness*100)+'%')+
+                (g.assembly?' assembly='+g.assembly.center.join(',')+' r='+g.assembly.radius+
+                    ' cells='+g.assembly.capacity+'/'+g.assembly.required:'' )+
+                (g.readyStrength!=null?' force='+g.readyStrength.toFixed(1)+'/'+(g.requiredAtReady||g.required).toFixed(1):'')+
                 ' ['+live.members.map(u=>(u.config?.name||u.id)+
                     (live.detached.includes(u)?'(INT)':'')).join(',')+']');
         }
@@ -1196,13 +1199,25 @@ const AITest = {
         this.guardOverlaySignature=stamp;this.clearGuardOverlay();
         const gfx=scene.add.graphics();this.guardOverlayObjects.push(gfx);
         const W=map.tileWidth||16,H=map.tileHeight||16;
+        // Compact fixed assembly area: green filled squares for actual allowed
+        // cells, not a circle through walls or the enemy's objective room.
+        for(const goal of d?.goals||[])if(goal.assembly&&
+            ['ASSEMBLING','WAIT_REINFORCEMENTS'].includes(goal.phase||goal.status))
+        {
+            gfx.fillStyle(0x39b9ad,.17);
+            for(const k of goal.assembly.cells)
+            {
+                const x=k%map.width,y=Math.floor(k/map.width),p=map.tileToWorldXY(x,y);
+                gfx.fillRect(p.x,p.y,W,H);
+            }
+        }
         const anchor=(x,y)=>{const p=map.tileToWorldXY(x,y);return {x:p.x+W/2,y:p.y+H/2};};
         for(const g of d?.goals||[])
         {
             const live=planner.goalReport(g),a=anchor(g.x,g.y);
             const color=g.type==='HOLD_ZONE'?0x64d89c:g.type==='CAPTURE_ZONE'?0xffc04a:0xff7070;
             gfx.lineStyle(2,color,.95);gfx.strokeCircle(a.x,a.y,Math.max(5,W*.38));
-            const ratio=g.status==='EXECUTING'?live.supplyRatio:g.readiness;
+            const ratio=['ASSAULT','EXECUTING'].includes(g.phase||g.status)?live.supplyRatio:g.readiness;
             const percentage=Math.round(ratio*100);
             const name=(g.type==='HOLD_ZONE'?'H':g.type==='CAPTURE_ZONE'?'C':'A')+' Z'+g.zoneId+
                 ' '+(g.status==='EXECUTING'?'SUP ':'READY ')+percentage+'%';

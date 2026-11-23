@@ -461,7 +461,16 @@ class AITurnPlanner
 	expand(state)
 	{
 		if(state.terminal)return[];
-		const ctx=this.buildContext(state),actions=[];for(const provider of this.providers)for(const a of provider.getActions(state,ctx)||[])actions.push(a);
+		const ctx=this.buildContext(state),actions=[];
+        const assembly=this.orderType==='hold'&&AIOrder.state(this.order)?.areaMode==='assembly';
+        for(const provider of this.providers)for(const a of provider.getActions(state,ctx)||[])
+        {
+            // ASSEMBLING HOLD is a bounded staging area. In-place ranged
+            // attacks are allowed, but MOVE and JUMP cannot leave the area.
+            if(assembly&&(a.type==='move'||a.type==='jump')&&a.to&&
+                !this.holdArea?.contains(a.to[0],a.to[1]))continue;
+            actions.push(a);
+        }
 		const out=[];
 		for(const a of actions)
 		{
