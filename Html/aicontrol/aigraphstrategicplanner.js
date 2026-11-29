@@ -183,8 +183,8 @@ class GraphStrategicPlanner
             const enemyStrength=knownEnemies.reduce((v,u)=>v+this.strength(u),0);
             const degree=(graph.adjacency[z.id]||[]).length;
             const isArena=z.area>cfg.maxHoldArea;
-            const oldCapture=this.goals.get(this.keyOfZone(z))?.type==='CAPTURE_ZONE';
-            if(knownEnemies.length||oldCapture&&!friends.length)
+            const oldState=this.goals.get(this.keyOfZone(z)),oldCapture=oldState?.type==='CAPTURE_ZONE';
+            if(knownEnemies.length||oldCapture&&(this.isCommitted(oldState)||!friends.length))
             {
                 // Only one zone objective per zone (CAPTURE replaces HOLD).
                 candidates.push({key:this.keyOfZone(z),type:'CAPTURE_ZONE',zoneId:z.id,x:z.x,y:z.y,
@@ -205,13 +205,16 @@ class GraphStrategicPlanner
             }
         }
         candidates.sort((a,b)=>b.value-a.value||a.key.localeCompare(b.key));
-        const chosen=candidates.slice(0,Math.max(1,cfg.maxCandidates));
-        // Keep existing goals in the candidate set so persistence is a real choice.
-        for(const key of this.activeKeys)if(!chosen.some(g=>g.key===key))
+        // Keep all committed operations, even when outside the normal shortlist.
+        // A known wizard may temporarily become invisible during an assault.
+        for(const state of this.goals.values())if(this.isCommitted(state)&&!candidates.some(g=>g.key===state.key))
         {
-            const old=candidates.find(g=>g.key===key);
-            if(old){if(chosen.length>=cfg.maxCandidates)chosen.pop();chosen.push(old);}
+            const z=this.zone(state.zoneId,graph),target=state.type==='ATTACK_WIZARD'?players[state.targetPlayerIndex]?.wizard:null;
+            if(z)candidates.push({key:state.key,type:state.type,zoneId:z.id,target,
+                x:z.x,y:z.y,value:state.goalValue??(state.type==='ATTACK_WIZARD'?14:7),required:this.requiredNow(state,graph)});
         }
+        const retained=candidates.filter(g=>this.activeKeys.includes(g.key));
+        const chosen=retained.concat(candidates.filter(g=>!retained.includes(g)).slice(0,Math.max(0,cfg.maxCandidates-retained.length)));
         return chosen;
     }
 
@@ -226,102 +229,138 @@ class GraphStrategicPlanner
         const d=maps.get(unit)?.[g.y]?.[g.x];
         return d!=null&&d>=0?d/Math.max(1,unit.config?.features?.move||1):Infinity;
     }
-    switchPenalty(unit,g)
+    // Assignment quality is a preference, not an eligibility threshold.
+    switchFactor(unit,g)
     {
         const previous=this.assignments.get(unit);
-        if(!previous||previous===g.key)return 0;
-        const current=this.ai.getOrder(unit),type=AIOrder.type(current);
-        return this.config.switchWeight*(type==='hold'?1.45:type==='engage'?1.7:1);
+        if(!previous||previous===g.key)return 1;
+        const state=this.goals.get(previous);
+        if(state?.type==='HOLD_ZONE'||!state&&AIOrder.is(this.ai.getOrder(unit),'hold'))return this.config.switchHoldFactor;
+        return this.config.switchPreparingFactor;
     }
-
-    // The existing EXECUTING operation is a commitment, not a score bonus.
-    // It remains in every trial portfolio until it has genuinely completed or
-    // becomes invalid (dead target, topology change, etc.). PREPARING is mutable.
+    assignmentItem(unit,g,travel)
+    {
+        const switchFactor=this.switchFactor(unit,g);
+        const travelFactor=Number.isFinite(travel)?1/(1+travel/this.config.travelTau):0;
+        return {unit,travel:Number.isFinite(travel)?travel:null,strength:this.strength(unit),
+            travelFactor,switchFactor,quality:travelFactor*switchFactor};
+    }
+    readinessValue(g,r)
+    {
+        const beta=this.isOffensive(g.type)?this.config.offensiveReadinessBeta:0;
+        return (1-beta)*r+beta*r*r;
+    }
+    // Order-independent weighted coverage. Sort by assignment quality, not by
+    // insertion order. Nominal strength remains independent of these discounts.
+    goalScore(g,group)
+    {
+        if(!(g.required>0))return 0;
+        let strength=0,score=0;
+        for(const a of [...group].sort((a,b)=>b.quality-a.quality))
+        {
+            const before=Math.min(1,strength/g.required);
+            strength+=a.strength;
+            const after=Math.min(1,strength/g.required);
+            score+=a.quality*(this.readinessValue(g,after)-this.readinessValue(g,before));
+            if(after>=1)break;
+        }
+        return g.value*score;
+    }
+    isCommitted(state){return !state?.finished&&['ASSEMBLING','WAIT_REINFORCEMENTS','ASSAULT'].includes(state?.phase);}
     committedGoals(candidates)
     {
-        return candidates.filter(g=>g.type!=='HOLD_ZONE'&&this.activeKeys.includes(g.key)&&
-            ['ASSEMBLING','WAIT_REINFORCEMENTS','ASSAULT'].includes(this.goals.get(g.key)?.phase));
+        return candidates.filter(g=>this.isOffensive(g.type)&&this.isCommitted(this.goals.get(g.key)));
+    }
+    goalsConflict(a,b)
+    {
+        return a.zoneId===b.zoneId&&a.zoneId>0&&
+            (a.type==='ATTACK_WIZARD'&&b.type==='CAPTURE_ZONE'||b.type==='ATTACK_WIZARD'&&a.type==='CAPTURE_ZONE');
     }
 
-    // Pure trial allocation, including fixed members of continuing operations.
-    // Interceptors are NOT in `available`; their strategic membership is kept
-    // separately in this.assignments and is restored when interception ends.
-    // Never change orders, assignments or lifecycle state during enumeration.
-    evaluatePortfolio(goals,available,maps)
+    // Pure trial allocation. Frozen rosters are authoritative, including
+    // temporarily detached interceptors (which are absent from available).
+    evaluatePortfolio(goals,available,maps,diagnose=false)
     {
+        if(goals.some((g,i)=>goals.slice(0,i).some(other=>this.goalsConflict(g,other))))return null;
         const assigned=new Map(goals.map(g=>[g.key,[]])),strengths=new Map(goals.map(g=>[g.key,0]));
-        const unused=new Set(available),cfg=this.config;
+        const unused=new Set(available),byKey=new Map(goals.map(g=>[g.key,g]));
+        const locked=new Map();
+        for(const [key,state] of this.goals)if(this.isCommitted(state))
+            for(const id of [...(state.initialGroup||[]),...(state.reinforcementMembers||[])])locked.set(id,key);
+        const add=(u,g,item)=>{
+            assigned.get(g.key).push(item);strengths.set(g.key,strengths.get(g.key)+item.strength);unused.delete(u);
+        };
         for(const u of available)
         {
-            const key=this.assignments.get(u),g=goals.find(g=>g.key===key);
-            if(!g)continue;
+            const fixed=locked.get(u.id),key=fixed||this.assignments.get(u),g=byKey.get(key);
+            if(fixed)unused.delete(u); // Cannot be allocated elsewhere, even in an invalid trial.
+            if(!g||!fixed&&this.isCommitted(this.goals.get(key)))continue;
             const travel=this.travelTurns(u,g,maps);
-            // Preserve an existing commitment even if the map currently has a
-            // transient obstruction. The tactical layer handles actual movement.
-            assigned.get(key).push({unit:u,travel:Number.isFinite(travel)?travel:0});
-            strengths.set(key,strengths.get(key)+this.strength(u));unused.delete(u);
+            // Only committed members survive temporary route obstruction.
+            if(fixed||Number.isFinite(travel))add(u,g,this.assignmentItem(u,g,travel));
         }
-        for(const g of goals)
+        const steps=[],scores=new Map(goals.map(g=>[g.key,this.goalScore(g,assigned.get(g.key))]));
+        // Distances and assignment factors are constant within this trial.
+        const items=new Map();
+        for(const u of unused)
         {
-            const old=this.goals.get(g.key);
-            if(!['ASSEMBLING','WAIT_REINFORCEMENTS','ASSAULT'].includes(old?.phase))continue;
-            const frozen=new Set([...(old.initialGroup||[]),...(old.reinforcementMembers||[])]);
-            const keep=assigned.get(g.key).filter(item=>frozen.has(item.unit.id));
-            assigned.set(g.key,keep);
-            strengths.set(g.key,keep.reduce((n,item)=>n+this.strength(item.unit),0));
-            for(const u of available)if(!frozen.has(u.id)&&this.assignments.get(u)===g.key)unused.add(u);
+            const row=new Map();items.set(u,row);
+            for(const g of goals)row.set(g.key,this.assignmentItem(u,g,this.travelTurns(u,g,maps)));
         }
+        const assess=(u,g)=>{
+            const item=items.get(u)?.get(g.key)||this.assignmentItem(u,g,this.travelTurns(u,g,maps));
+            const before=strengths.get(g.key),after=before+item.strength;
+            const gain=g.value*(this.readinessValue(g,Math.min(1,after/g.required))-
+                this.readinessValue(g,Math.min(1,before/g.required)));
+            const reason=this.isCommitted(this.goals.get(g.key))?'frozen operation':
+                before>=g.required?'goal full':item.strength<=0?'no strength':item.travel===null?'unreachable':null;
+            const nextScore=reason?scores.get(g.key):this.goalScore(g,[...assigned.get(g.key),item]);
+            const utility=reason?0:Math.max(0,nextScore-scores.get(g.key));
+            return {item,gain,utility,nextScore,reason};
+        };
         while(unused.size)
         {
             let best=null;
             for(const u of unused)for(const g of goals)
             {
-                const before=strengths.get(g.key),value=this.strength(u);
-                if(['ASSEMBLING','WAIT_REINFORCEMENTS','ASSAULT'].includes(this.goals.get(g.key)?.phase))continue;
-                if(before>=g.required||value<=0)continue;
-                const travel=this.travelTurns(u,g,maps);if(!Number.isFinite(travel))continue;
-                const gain=g.value*Math.min(value,g.required-before)/g.required;
-                // Existing assaults are frozen; only PREPARING can recruit.
-                const utility=gain-cfg.travelWeight*travel-this.switchPenalty(u,g)+
-                    (this.assignments.get(u)===g.key?cfg.persistenceBonus*.5:0);
-                if(!best||utility>best.utility||utility===best.utility&&g.key<best.goal.key)
-                    best={unit:u,goal:g,utility,travel};
+                const a=assess(u,g);if(a.reason)continue;
+                if(!best||a.utility>best.utility||a.utility===best.utility&&g.key<best.goal.key)
+                    best={unit:u,goal:g,...a};
             }
-            if(!best||best.utility<=0)break;
-            unused.delete(best.unit);
-            assigned.get(best.goal.key).push({unit:best.unit,travel:best.travel});
-            strengths.set(best.goal.key,strengths.get(best.goal.key)+this.strength(best.unit));
+            // Every reachable positive-strength addition to an underfilled goal
+            // has positive mathematical gain. Do not impose an epsilon cutoff.
+            if(!best)break;
+            if(diagnose)steps.push({unitId:best.unit.id,key:best.goal.key,...this.allocationDiagnostic(best)});
+            add(best.unit,best.goal,best.item);scores.set(best.goal.key,best.nextScore);
         }
         let score=0,preparing=0;const details=[];
         for(const g of goals)
         {
-            const group=assigned.get(g.key),strength=strengths.get(g.key);
-            const old=this.goals.get(g.key);
-            const continued=['ASSEMBLING','WAIT_REINFORCEMENTS','ASSAULT'].includes(old?.phase);
+            const group=assigned.get(g.key),strength=strengths.get(g.key),continued=this.isCommitted(this.goals.get(g.key));
             const readiness=Math.min(1,strength/g.required),supplyRatio=strength/g.required;
-            // LATCH: once the operation starts, losses NEVER return it to PREPARING.
             const status=continued||g.type==='HOLD_ZONE'||strength>=g.required?'EXECUTING':'PREPARING';
             if(!group.length&&!continued)continue;
             if(status==='PREPARING'&&g.type!=='HOLD_ZONE')preparing++;
-            const travel=group.reduce((v,x)=>v+x.travel,0);
-            const switches=group.reduce((v,x)=>v+this.switchPenalty(x.unit,g),0);
-            score+=g.value*(cfg.readinessFloor+(1-cfg.readinessFloor)*readiness)
-                -cfg.travelWeight*travel-switches;
-            if(this.activeKeys.includes(g.key))score+=cfg.persistenceBonus;
-            details.push({...g,assigned:group,strength,readiness:continued?1:readiness,
-                supplyRatio,status,travel,switches});
+            const goalScore=scores.get(g.key);score+=goalScore;
+            details.push({...g,assigned:group,strength,readiness:continued?1:readiness,supplyRatio,status,goalScore,
+                travel:group.reduce((v,x)=>v+(x.travel??0),0)});
         }
         if(preparing>1)return null;
-        if(!details.length)return {goals:[],score:0,assignments:new Map()};
         const allocation=new Map();
         for(const g of details)for(const item of g.assigned)allocation.set(item.unit,g.key);
-        return {goals:details,score,assignments:allocation};
+        const result={goals:details,score,assignments:allocation};
+        if(diagnose)result.allocationDiagnostics={steps,unassigned:[...unused].map(u=>({unitId:u.id,
+            goals:goals.map(g=>({key:g.key,...this.allocationDiagnostic(assess(u,g))}))}))};
+        return result;
     }
-
+    allocationDiagnostic(a)
+    {
+        const {strength,travel,travelFactor,switchFactor,quality}=a.item;
+        return {strength,travel,travelFactor,switchFactor,quality,gain:a.gain,utility:a.utility,reason:a.reason};
+    }
     allPortfolios(candidates,available,maps)
     {
         const locked=this.committedGoals(candidates),lockedKeys=new Set(locked.map(g=>g.key));
-        // Lowering maxActiveGoals must not silently abort an existing attack.
         const max=Math.max(locked.length,Math.min(candidates.length,Math.max(1,this.config.maxActiveGoals)));
         const optional=candidates.filter(g=>!lockedKeys.has(g.key)),plans=[];
         const enumerate=(chosen,next)=>{
@@ -329,13 +368,14 @@ class GraphStrategicPlanner
             if(goals.length)
             {
                 const result=this.evaluatePortfolio(goals,available,maps);
-                if(result)plans.push(result);
+                if(result){result.trialGoals=goals;plans.push(result);}
             }
             if(goals.length===max)return;
-            for(let i=next;i<optional.length;i++)enumerate(chosen.concat(optional[i]),i+1);
+            for(let i=next;i<optional.length;i++)if(!goals.some(g=>this.goalsConflict(g,optional[i])))
+                enumerate(chosen.concat(optional[i]),i+1);
         };
         enumerate([],0);
-        if(!locked.length)plans.push({goals:[],score:0,assignments:new Map()});
+        if(!locked.length)plans.push({goals:[],score:0,assignments:new Map(),trialGoals:[]});
         plans.sort((a,b)=>b.score-a.score||a.goals.map(g=>g.key).join('|').localeCompare(b.goals.map(g=>g.key).join('|')));
         return plans;
     }
@@ -362,7 +402,11 @@ class GraphStrategicPlanner
     {
         const old=this.goals.get(key);
         if(!old)return;
-        this.goalEvents.push({key,type:old.type,status,reason,turn:this.turn});
+        this.goalEvents.push({key,type:old.type,status,reason,turn:this.turn,
+            assignedStrength:old.assignedStrength,requiredStrength:old.requiredStrength,
+            readyStrength:old.readyStrength,pendingStrength:old.pendingStrength,potentialStrength:old.potentialStrength,
+            requiredAtReady:old.requiredAtReady,pendingMembers:old.pendingMembers,
+            assemblyDecision:old.assemblyDecision});
         if(this.goalEvents.length>20)this.goalEvents.shift();
     }
 
@@ -381,7 +425,6 @@ class GraphStrategicPlanner
     }
     isOffensive(type){return type==='ATTACK_WIZARD'||type==='CAPTURE_ZONE';}
     members(ids){return(ids||[]).map(id=>this.ai.player.units.find(u=>u.id===id)).filter(u=>u&&!u.died);}
-    idleMembers(state,reserved){return this.members(state.initialGroup).filter(u=>!reserved.has(u));}
     insideAssembly(unit,assembly){return assembly?.cells?.includes(unit.mapY*map.width+unit.mapX)===true;}
     clearAssignment(key)
     {
@@ -407,75 +450,185 @@ class GraphStrategicPlanner
             this.areaAt(graph,e.mapX,e.mapY)===targetZone&&e!==e.player?.wizard);
         return enemies.reduce((n,e)=>n+this.strength(e),0);
     }
-    requiredNow(state,graph)
+    requiredNow(state,graph,enemy=this.actualEnemyStrength(state,graph))
     {
-        const enemy=this.actualEnemyStrength(state,graph);
         const expected=state.type==='ATTACK_WIZARD'
             ?Math.max(this.config.minAttackStrength,4+enemy*this.config.attackStrengthFactor)
             :Math.max(this.config.minCaptureStrength,enemy*this.config.captureStrengthFactor);
-        return Math.max(state.requiredStrength||0,expected);
+        return expected;
+    }
+    operationMembers(state)
+    {
+        return this.members([...new Set([...(state.initialGroup||[]),...(state.reinforcementMembers||[])])]);
     }
     arrived(state,reserved)
     {
-        const members=this.idleMembers(state,reserved);
-        return state.assembly?members.filter(u=>this.insideAssembly(u,state.assembly)):members;
+        return this.operationMembers(state).filter(u=>!reserved.has(u)&&(!state.assembly||this.insideAssembly(u,state.assembly)));
+    }
+    // Fixed absolute horizon. Existing saves without deadlines are migrated
+    // against their ORIGINAL start turn, never granted a fresh unlimited wait.
+    initAssemblyDeadline(state,reserved,report=null)
+    {
+        state.assemblyStartTurn??=this.turn;
+        state.assemblyHardDeadline??=state.assemblyStartTurn+this.config.maxAssemblyTurns;
+        if(state.assemblyDeadline!=null)return;
+        const etas=report?report.pending.map(p=>p.eta).filter(Number.isFinite):this.operationMembers(state)
+            .filter(u=>!reserved.has(u)&&!this.insideAssembly(u,state.assembly))
+            .map(u=>this.assemblyPlanner.eta(u,state.assembly)).filter(Number.isFinite);
+        const eta=Math.max(0,...etas),elapsed=this.turn-state.assemblyStartTurn;
+        state.assemblyDeadline=Math.min(state.assemblyHardDeadline,state.assemblyStartTurn+
+            Math.max(this.config.minAssemblyTurns,elapsed+eta+this.config.assemblyEtaSlack));
+    }
+    // One snapshot used by all readiness decisions and exported diagnostics.
+    assemblyReport(state,graph,reserved)
+    {
+        const ready=this.arrived(state,reserved),readyIds=new Set(ready.map(u=>u.id)),pending=[];
+        for(const u of this.operationMembers(state))if(!readyIds.has(u.id))
+        {
+            const detached=reserved.has(u),eta=detached||!state.assembly?Infinity:this.assemblyPlanner.eta(u,state.assembly);
+            pending.push({unitId:u.id,strength:this.strength(u),eta:Number.isFinite(eta)?eta:null,
+                reason:detached?'intercept':Number.isFinite(eta)?'en route':'unreachable'});
+        }
+        pending.sort((a,b)=>(a.eta??Infinity)-(b.eta??Infinity)||a.unitId-b.unitId);
+        const enemy=this.actualEnemyStrength(state,graph),required=this.requiredNow(state,graph,enemy);
+        const strength=ready.reduce((n,u)=>n+this.strength(u),0);
+        state.readyMembers=ready.map(u=>u.id);state.readyStrength=strength;
+        state.enemyStrengthAtReady=enemy;state.requiredAtReady=required;
+        state.pendingMembers=pending;
+        return {ready,strength,pending,required,threshold:required*this.config.strengthThreshold};
+    }
+    pendingWithin(report,deadline)
+    {
+        return report.pending.filter(p=>p.eta!=null&&this.turn+p.eta<=deadline);
+    }
+    potential(report,deadline)
+    {
+        return report.strength+this.pendingWithin(report,deadline).reduce((n,p)=>n+p.strength,0);
+    }
+    // Earliest estimated turn at which this specific original roster can fight.
+    sufficientEta(report,deadline)
+    {
+        let total=report.strength;
+        if(total>=report.threshold)return 0;
+        for(const p of this.pendingWithin(report,deadline))
+        {
+            total+=p.strength;if(total>=report.threshold)return p.eta;
+        }
+        return Infinity;
     }
     reserveCandidates(state,reserved,graph)
     {
         const busy=new Set([...this.assignments].filter(([,key])=>key!==state.key).map(([u])=>u));
+        for(const [u,key] of this.commitAllocation||[])if(key!==state.key)busy.add(u);
+        for(const other of this.goals.values())if(other!==state&&this.isCommitted(other))
+            for(const u of this.operationMembers(other))busy.add(u);
+        const roster=new Set([...(state.initialGroup||[]),...(state.reinforcementMembers||[])]);
         return this.ai.player.units.filter(u=>u&&!u.died&&u!==this.ai.player.wizard&&
-            !reserved.has(u)&&!busy.has(u)&&!state.initialGroup.includes(u.id));
+            !reserved.has(u)&&!busy.has(u)&&!roster.has(u.id));
     }
     selectReinforcements(state,required,ready,reserved,graph)
     {
-        if(!state.assembly)return null; // No assembly: conservative direct-attack fallback.
+        if(!state.assembly)return null;
         const deficit=Math.max(0,required-ready),candidates=[];
         for(const u of this.reserveCandidates(state,reserved,graph))
         {
-            const paths=state.assembly.cells.map(k=>this.assemblyPlanner.path(u,[k%map.width,Math.floor(k/map.width)]))
-                .filter(Boolean);
-            if(!paths.length)continue;
-            const cost=Math.min(...paths.map(p=>p.cost));
-            const eta=Math.ceil(cost/Math.max(1,u.config?.features?.move||1));
+            const eta=this.assemblyPlanner.eta(u,state.assembly);
             if(eta>this.config.maxWaitReinforcementTurns)continue;
             candidates.push({unit:u,eta,strength:this.strength(u)});
         }
-        candidates.sort((a,b)=>a.eta-b.eta||b.strength-a.strength);
+        candidates.sort((a,b)=>a.eta-b.eta||b.strength-a.strength||a.unit.id-b.unit.id);
         const chosen=[],total={strength:0,eta:0};
+        const count=this.operationMembers(state).length,capacity=state.assembly.cells.length;
         for(const c of candidates)
         {
+            const n=count+chosen.length+1;
+            if(capacity<n+Math.max(this.config.assemblyFreeCells,Math.ceil(n*this.config.assemblyFreeRatio)))break;
             chosen.push(c.unit);total.strength+=c.strength;total.eta=Math.max(total.eta,c.eta);
             if(total.strength>=deficit)break;
         }
         return total.strength>=deficit&&chosen.length?{members:chosen,eta:total.eta}:null;
     }
+    recordAssemblyDecision(state,report,deadline,decision,reason)
+    {
+        state.pendingStrength=this.potential(report,deadline)-report.strength;
+        state.potentialStrength=report.strength+state.pendingStrength;
+        state.assemblyDecision={turn:this.turn,decision,reason,deadline};
+    }
+    beginAssault(state,report)
+    {
+        state.initialGroup=report.ready.map(u=>u.id);
+        state.activeMembers=state.initialGroup.slice();
+        state.assaultInitialStrength=report.strength;state.reinforcementMembers=[];
+        state.assaultStartedTurn=this.turn;state.phase='ASSAULT';state.status='ASSAULT';
+        // Release late members immediately, including detached interceptors.
+        const fighting=new Set(state.initialGroup);
+        for(const [u,key] of this.assignments)if(key===state.key&&!fighting.has(u.id))this.assignments.delete(u);
+    }
     readyCheck(state,graph,reserved,second=false)
     {
-        const ready=this.arrived(state,reserved),strength=ready.reduce((n,u)=>n+this.strength(u),0);
-        const required=this.requiredNow(state,graph);
-        state.readyMembers=ready.map(u=>u.id);state.readyStrength=strength;
-        state.enemyStrengthAtReady=this.actualEnemyStrength(state,graph);state.requiredAtReady=required;
-        if(strength>=required*this.config.strengthThreshold&&ready.length)
+        const report=this.assemblyReport(state,graph,reserved),cfg=this.config;
+        const waiting=state.phase==='WAIT_REINFORCEMENTS';
+        if(state.assembly&&!waiting)this.initAssemblyDeadline(state,reserved,report);
+        let deadline=state.assembly?(waiting?state.waitDeadline:state.assemblyDeadline):this.turn;
+        deadline??=this.turn;
+        const record=(decision,reason)=>this.recordAssemblyDecision(state,report,deadline,decision,reason);
+        if(report.strength>=report.threshold&&report.ready.length)
         {
-            state.initialGroup=state.readyMembers.slice(); // Freeze final fighting roster.
-            state.assaultInitialStrength=strength;
-            state.reinforcementMembers=[];state.assaultStartedTurn=this.turn;
-            state.phase='ASSAULT';state.status='ASSAULT';return;
+            // Optional wait has its own fixed short deadline, not renewed as
+            // different lagging units approach. Never wait beyond phase deadline.
+            state.optionalWaitDeadline??=Math.min(deadline,this.turn+cfg.optionalLagWaitTurns);
+            if(state.assembly&&this.turn<state.optionalWaitDeadline&&
+                this.pendingWithin(report,state.optionalWaitDeadline).length)
+            {record(waiting?'WAIT_REINFORCEMENTS':'CONTINUE_ASSEMBLING','sufficient force; nearby optional members');return;}
+            record('ASSAULT','arrived force meets current requirement');this.beginAssault(state,report);return;
         }
-        if(!second&&!state.reinforcementWaitUsed&&state.assembly&&
-            strength>=required*this.config.smallDeficitThreshold)
+        // No optional timer carry-over if the opponent grows stronger again.
+        state.optionalWaitDeadline=null;
+        if(state.assembly&&this.turn<deadline&&this.pendingWithin(report,deadline).length)
+        {record(waiting?'WAIT_REINFORCEMENTS':'CONTINUE_ASSEMBLING',
+            this.potential(report,deadline)>=report.threshold?'pending members can cover deficit':'gathering reachable members');return;}
+        // One targeted extension, only if original pending members can meet the
+        // actual requirement within the original hard horizon. No rolling deadline.
+        if(state.assembly&&!waiting&&!state.assemblyExtensionUsed)
         {
-            const reinforcement=this.selectReinforcements(state,required*this.config.strengthThreshold,strength,reserved,graph);
-            if(reinforcement)
+            const eta=this.sufficientEta(report,state.assemblyHardDeadline);
+            if(Number.isFinite(eta)&&eta>0&&this.turn+eta>deadline)
             {
-                state.reinforcementWaitUsed=true;
-                state.reinforcementMembers=reinforcement.members.map(u=>u.id);
-                state.waitDeadline=this.turn+Math.min(this.config.maxWaitReinforcementTurns,
-                    reinforcement.eta+this.config.reinforcementEtaSlack);
-                state.phase='WAIT_REINFORCEMENTS';state.status=state.phase;return;
+                state.assemblyExtensionUsed=true;
+                deadline=state.assemblyDeadline=Math.min(state.assemblyHardDeadline,this.turn+eta+cfg.assemblyEtaSlack);
+                record('CONTINUE_ASSEMBLING','one bounded extension for required laggards');return;
             }
         }
-        this.endOperation(state,'ABORTED',second?'second ready check: insufficient force':'ready check: insufficient force');
+        if(!second&&!state.reinforcementWaitUsed&&state.assembly)
+        {
+            const limit=Math.min(this.turn+cfg.maxWaitReinforcementTurns,state.assemblyHardDeadline+cfg.maxWaitReinforcementTurns);
+            const potential=this.potential(report,limit);
+            // Original late members count toward the one specific reserve wave;
+            // never request fresh troops to replace a sufficient reachable roster.
+            if(potential>=report.threshold&&limit>this.turn)
+            {
+                const eta=this.sufficientEta(report,limit);
+                state.reinforcementWaitUsed=true;state.reinforcementMembers=[];
+                deadline=state.waitDeadline=Math.min(limit,this.turn+eta+cfg.reinforcementEtaSlack);
+                state.phase='WAIT_REINFORCEMENTS';state.status=state.phase;
+                record('WAIT_REINFORCEMENTS','one bounded wait for original members');return;
+            }
+            if(limit>this.turn&&potential>=report.required*cfg.smallDeficitThreshold&&potential<report.threshold)
+            {
+                const reinforcement=this.selectReinforcements(state,report.threshold,potential,reserved,graph);
+                if(reinforcement&&this.turn+reinforcement.eta<=limit)
+                {
+                    state.reinforcementWaitUsed=true;state.reinforcementMembers=reinforcement.members.map(u=>u.id);
+                    const originalEta=Math.max(0,...this.pendingWithin(report,limit).map(p=>p.eta));
+                    deadline=state.waitDeadline=Math.min(limit,this.turn+Math.max(originalEta,reinforcement.eta)+cfg.reinforcementEtaSlack);
+                    state.phase='WAIT_REINFORCEMENTS';state.status=state.phase;
+                    const updated=this.assemblyReport(state,graph,reserved);
+                    this.recordAssemblyDecision(state,updated,deadline,'WAIT_REINFORCEMENTS','specific reserve wave plus reachable original members');return;
+                }
+            }
+        }
+        const reason=second?'second ready check: insufficient force':'ready check: insufficient reachable force';
+        record('ABORTED',reason);this.endOperation(state,'ABORTED',reason);
     }
     success(state,graph)
     {
@@ -503,44 +656,24 @@ class GraphStrategicPlanner
             {
                 // Relocation changes the approach. Keep the frozen group and
                 // one-time reinforcement flag, but recompute the staging area.
-                const members=this.members(state.initialGroup),goal={zoneId:nextZone,
+                const members=this.operationMembers(state),goal={zoneId:nextZone,
                     x:wizard.mapX,y:wizard.mapY,type:state.type,key:state.key};
                 state.zoneId=nextZone;
                 const selected=this.assemblyPlanner.select(members,goal,graph,this.turn);
                 if(selected.unreachable){this.endOperation(state,'ABORTED','target relocated out of reach');return;}
                 state.assembly=selected.area===null?null:selected;
-                state.assemblyStartTurn=this.turn;
-                state.phase=state.assembly?'ASSEMBLING':'READY_CHECK';
+                state.optionalWaitDeadline=null;
+                if(!state.assembly)state.phase='READY_CHECK';
                 state.status=state.phase;
-                if(!state.assembly)this.readyCheck(state,graph,reserved,state.reinforcementWaitUsed);
+                this.readyCheck(state,graph,reserved,state.reinforcementWaitUsed);
                 return;
             }
             if(state.phase==='ASSAULT')state.zoneId=nextZone;
         }
         const remaining=this.members(state.initialGroup);
-        if(!remaining.length){this.endOperation(state,'ABORTED','initial assault group eliminated');return;}
-        if(state.phase==='ASSEMBLING')
-        {
-            const active=remaining.filter(u=>!reserved.has(u));
-            if(active.length&&active.every(u=>this.insideAssembly(u,state.assembly))||
-                this.turn-state.assemblyStartTurn>=this.config.maxAssemblyTurns)
-                this.readyCheck(state,graph,reserved,state.reinforcementWaitUsed);
-        }
-        else if(state.phase==='WAIT_REINFORCEMENTS')
-        {
-            const reinforcements=this.members(state.reinforcementMembers);
-            if(reinforcements.length&&reinforcements.every(u=>!reserved.has(u)&&this.insideAssembly(u,state.assembly))||
-                this.turn>=state.waitDeadline)
-            {
-                // The second check includes the specific ready reinforcement wave,
-                // not other newly summoned troops.
-                const extras=reinforcements.filter(u=>!reserved.has(u)&&this.insideAssembly(u,state.assembly));
-                const original=state.initialGroup;
-                state.initialGroup=[...new Set([...original,...extras.map(u=>u.id)])];
-                this.readyCheck(state,graph,reserved,true);
-                if(state.phase!=='ASSAULT')state.initialGroup=original;
-            }
-        }
+        if(!remaining.length&&!(state.phase==='WAIT_REINFORCEMENTS'&&this.members(state.reinforcementMembers).length)){this.endOperation(state,'ABORTED','initial assault group eliminated');return;}
+        if(state.phase==='ASSEMBLING'||state.phase==='WAIT_REINFORCEMENTS')
+            this.readyCheck(state,graph,reserved,state.reinforcementWaitUsed);
         else if(state.phase==='ASSAULT')
         {
             const active=remaining.filter(u=>!reserved.has(u));
@@ -581,14 +714,14 @@ class GraphStrategicPlanner
         if(this.insideAssembly(unit,a))
         {
             const current=this.ai.getOrder(unit),cs=current&&AIOrder.state(current);
-            if(AIOrder.is(current,'hold')&&cs?.assemblyKey===state.key)return;
+            if(AIOrder.is(current,'hold')&&cs?.assemblyKey===state.key&&cs?.areaVersion===a.selectedTurn)return;
             this.ai.setHoldOrder(unit,a.center,{areaMode:'assembly',radius:a.radius,
                 state:{...options.state,areaMode:'assembly'}});
         }
         else
         {
             const order=this.ai.getOrder(unit),prev=order&&AIOrder.state(order);
-            if(AIOrder.is(order,'move_to')&&prev?.assemblyKey===state.key&&
+            if(AIOrder.is(order,'move_to')&&prev?.assemblyKey===state.key&&prev?.areaVersion===a.selectedTurn&&
                 String(AIOrder.targetPos(order))===String(a.center))return;
             this.ai.setMoveToOrder(unit,a.center,{radius:a.radius,state:options.state});
         }
@@ -720,6 +853,7 @@ class GraphStrategicPlanner
                 started:this.turn,lastProgressTurn:this.turn,lastStrength:0};
             if(state.finished)continue;
             this.goals.set(g.key,state);
+            state.goalValue=g.value;state.zoneId=g.zoneId;
             if(this.isOffensive(g.type))
             {
                 if(state.phase==='PREPARING')
@@ -730,7 +864,6 @@ class GraphStrategicPlanner
                     if(strength>=g.required)this.startOperation(state,g,graph,reserved);
                     else {state.requiredStrength=g.required;state.assignedStrength=strength;state.readiness=Math.min(1,strength/g.required);}
                 }
-                else this.advanceOperation(state,graph,reserved);
                 if(state.finished)continue;
                 const ids=state.phase==='PREPARING'?g.assigned.map(a=>a.unit.id):
                     [...new Set([...(state.initialGroup||[]),...(state.reinforcementMembers||[])])];
@@ -746,11 +879,17 @@ class GraphStrategicPlanner
             }
             goals.push({...g,phase:state.phase,status:state.phase,assembly:state.assembly,
                 readyStrength:state.readyStrength,requiredAtReady:state.requiredAtReady,
+                pendingStrength:state.pendingStrength,potentialStrength:state.potentialStrength,pendingMembers:state.pendingMembers,
+                assemblyDeadline:state.assemblyDeadline,assemblyHardDeadline:state.assemblyHardDeadline,
+                waitDeadline:state.waitDeadline,assemblyDecision:state.assemblyDecision,
                 members:(state.initialGroup||[]).slice(),reinforcementWaitUsed:state.reinforcementWaitUsed||false});
         }
         for(const [unit,key] of this.assignments)
             if(reserved.has(unit)&&!unit.died&&this.goals.has(key)&&!this.goals.get(key).finished)
-                next.set(unit,key);
+            {
+                const state=this.goals.get(key);
+                if(!this.isCommitted(state)||[...(state.initialGroup||[]),...(state.reinforcementMembers||[])].includes(unit.id))next.set(unit,key);
+            }
         for(const unit of this.ai.player.units)
         {
             if(!unit||unit.died||unit===this.ai.player.wizard||reserved.has(unit))continue;
@@ -766,7 +905,6 @@ class GraphStrategicPlanner
                     const order=this.ai.getOrder(unit);
                     if(!AIOrder.is(order,'hold'))this.fallbackGuard(unit);
                 }
-                else this.applyOperationOrders(state,graph,reserved);
             }
         }
         // Remove goals excluded from the chosen portfolio.
@@ -849,30 +987,54 @@ class GraphStrategicPlanner
                 for(const u of ai.player.units)if(u?.aiControl?.graphAssignment?.key===key)u.aiControl.graphAssignment=null;
             }
         }
+        // Older saves (or a relocated wizard) can contain overlapping locked
+        // operations. Keep the attack and explicitly release the redundant capture.
+        const lockedAttacks=[...this.goals.values()].filter(s=>this.isCommitted(s)&&s.type==='ATTACK_WIZARD');
+        for(const [key,state] of this.goals)if(this.isCommitted(state)&&state.type==='CAPTURE_ZONE'&&
+            lockedAttacks.some(a=>this.goalsConflict(a,state)))
+        {
+            this.endOperation(state,'ABORTED','overlap with committed wizard attack');this.goals.delete(key);
+        }
         const visible=this.visibleZones(graph),observed=this.observed(graph,visible);
-        const candidates=this.generateCandidates(graph,visible,observed).filter(g=>{
-            if((this.cooldowns.get(g.key)||0)>this.turn)return false;
-            const old=this.goals.get(g.key);
-            if(old&&old.status==='PREPARING'&&this.turn-old.lastProgressTurn>this.config.preparingTimeout)
-            {this.cooldowns.set(g.key,this.turn+2);return false;}
+        let candidates=this.generateCandidates(graph,visible,observed).filter(g=>{
+            if(!this.isCommitted(this.goals.get(g.key))&&(this.cooldowns.get(g.key)||0)>this.turn)return false;
             return true;
         });
         const available=ai.player.units.filter(u=>u&&!u.died&&u!==ai.player.wizard&&!reserved.has(u)&&
             (!midTurn||ai.canStillAct(u)));
         const maps=this.unitDistances(available);
-        const plans=this.allPortfolios(candidates,available,maps);
-        let chosen=plans[0];
-        // Hysteresis compares the FULL trial portfolio, not independent goal values.
-        const previous=plans.find(p=>p.goals.length===this.activeKeys.length&&
-            p.goals.every(g=>this.activeKeys.includes(g.key)));
-        if(previous&&previous!==chosen&&chosen.score<previous.score+this.config.replacementMargin)chosen=previous;
-        // During mid-turn discovery, preserve committed goals until the next turn.
-        if(midTurn&&previous)chosen=previous;
-        const committed=this.commit(chosen,graph,available,midTurn,reserved);
+        let plans,chosen,previous;
+        const choose=()=>{
+            plans=this.allPortfolios(candidates,available,maps);chosen=plans[0];
+            previous=plans.find(p=>p.goals.length===this.activeKeys.length&&p.goals.every(g=>this.activeKeys.includes(g.key)));
+            if(previous&&previous!==chosen&&chosen.score<previous.score+this.config.replacementMargin)chosen=previous;
+            if(midTurn&&previous)chosen=previous;
+        };
+        choose();
+        // Timeout is based on phase, not the obsolete status field. Give fresh
+        // recruits a chance to complete the goal BEFORE cancelling preparation.
+        const expired=new Set();
+        for(const g of chosen.goals)
+        {
+            const state=this.goals.get(g.key);
+            if(state?.phase==='PREPARING'&&this.turn-(state.lastProgressTurn??this.turn)>this.config.preparingTimeout&&
+                g.strength<g.required&&g.strength<=(state.lastStrength??0)+this.config.minProgress)
+            {
+                this.endOperation(state,'ABORTED','preparing timeout: no strength progress');
+                this.cooldowns.set(g.key,this.turn+this.config.preparingCooldownTurns);
+                expired.add(g.key);
+            }
+        }
+        if(expired.size){candidates=candidates.filter(g=>!expired.has(g.key));choose();}
+        const trial=this.evaluatePortfolio(chosen.trialGoals,available,maps,true);
+        let committed;
+        this.commitAllocation=chosen.assignments;
+        try{committed=this.commit(chosen,graph,available,midTurn,reserved);}
+        finally{this.commitAllocation=null;}
         this.lastDecision={turn:this.turn,score:chosen.score,goals:committed,
             candidates,available:available.length,reserved:[...reserved],
             allocations:[...this.assignments].map(([u,key])=>({unit:u,key})),
-            alternative:plans[0]?.score,reason:chosen===previous&&chosen!==plans[0]?'persistence':'best allocation',
+            allocationDiagnostics:trial?.allocationDiagnostics,alternative:plans[0]?.score,reason:chosen===previous&&chosen!==plans[0]?'persistence':'best allocation',
             guardCount:available.filter(u=>!this.assignments.has(u)).length};
     }
 }

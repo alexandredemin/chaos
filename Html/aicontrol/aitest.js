@@ -1065,7 +1065,17 @@ const AITest = {
                         assignments:[...(graph.assignments||new Map())].map(([u,key])=>[u?.id,key]),
                         goals:(graph.lastDecision?.goals||[]).map(g=>({key:g.key,type:g.type,
                             status:g.status,required:g.required,value:g.value,zoneId:g.zoneId,
-                            x:g.x,y:g.y,readiness:g.readiness}))};
+                            x:g.x,y:g.y,readiness:g.readiness,goalScore:g.goalScore,
+                            assigned:g.assigned?.map(a=>({unitId:a.unit.id,strength:a.strength,travel:a.travel,
+                                travelFactor:a.travelFactor,switchFactor:a.switchFactor,quality:a.quality})),
+                            readyStrength:g.readyStrength,pendingStrength:g.pendingStrength,potentialStrength:g.potentialStrength,
+                            requiredAtReady:g.requiredAtReady,pendingMembers:g.pendingMembers,
+                            assemblyDeadline:g.assemblyDeadline,assemblyHardDeadline:g.assemblyHardDeadline,
+                            waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision})),
+                        score:graph.lastDecision?.score,reason:graph.lastDecision?.reason,
+                        candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required})),
+                        allocationDiagnostics:graph.lastDecision?.allocationDiagnostics,
+                        state:graph.exportState(),events:graph.goalEvents.slice()};
                 }
                 try
                 {
@@ -1159,8 +1169,25 @@ const AITest = {
                 (g.assembly?' assembly='+g.assembly.center.join(',')+' r='+g.assembly.radius+
                     ' cells='+g.assembly.capacity+'/'+g.assembly.required:'' )+
                 (g.readyStrength!=null?' force='+g.readyStrength.toFixed(1)+'/'+(g.requiredAtReady||g.required).toFixed(1):'')+
+                (g.goalScore!=null?' score='+g.goalScore.toFixed(2):'')+
                 ' ['+live.members.map(u=>(u.config?.name||u.id)+
                     (live.detached.includes(u)?'(INT)':'')).join(',')+']');
+            if(g.assemblyDecision)
+            {
+                const a=g.assemblyDecision;
+                lines.push('  READY '+g.readyStrength+' pending '+g.pendingStrength+' potential '+g.potentialStrength+
+                    ' req '+g.requiredAtReady+' | deadline '+a.deadline+' (hard '+(g.assemblyHardDeadline??'-')+')');
+                lines.push('  '+a.decision+': '+a.reason);
+                for(const p of g.pendingMembers||[])lines.push('    #'+p.unitId+' S='+p.strength+' ETA='+(p.eta??'-')+' '+p.reason);
+            }
+        }
+        const allocation=d.allocationDiagnostics;
+        if(allocation)
+        {
+            lines.push('Greedy additions:');
+            for(const a of allocation.steps)lines.push('  #'+a.unitId+' → '+a.key+' gain='+a.gain.toFixed(3)+
+                ' ETA='+a.travel.toFixed(1)+' q='+a.quality.toFixed(3)+' delta='+a.utility.toFixed(3));
+            for(const u of allocation.unassigned)for(const a of u.goals)lines.push('  #'+u.unitId+' '+a.key+' '+(a.reason||'not selected'));
         }
         lines.push('Candidates:');
         for(const g of d.candidates||[])
@@ -1172,7 +1199,11 @@ const AITest = {
                 (key?' (assigned '+key+')':''));
         }
         for(const e of planner.goalEvents.slice(-3))
+        {
             lines.push(e.status+' '+e.key+' ('+e.reason+')');
+            if(e.assemblyDecision)lines.push('  last READY '+e.readyStrength+' pending '+e.pendingStrength+
+                ' potential '+e.potentialStrength+' req '+e.requiredAtReady+' deadline '+e.assemblyDecision.deadline);
+        }
         return lines.join('\n');
     },
 

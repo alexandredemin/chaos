@@ -82,22 +82,25 @@ class AIAssemblyPlanner
         approaches.sort((a,b)=>a.cost-b.cost);
         return approaches;
     }
-    reachable(group,area)
+    // Weighted ETA to ANY usable cell of the assembly mask. A single reverse
+    // multi-source Dijkstra per unit avoids one A* search per staging cell.
+    eta(unit,area)
     {
-        // Check each member can reach SOME cell of the area. Do not require
-        // everybody to approach the same occupied center cell.
-        return group.every(u=>{
-            if(typeof this.ai.getMultiSourceDistanceMap==='function')
-            {
-                const sources=area.cells.map(k=>this.xy(k));
-                const d=this.ai.getMultiSourceDistanceMap(u,sources,{reverse:true,onUnit:()=>true}).distances;
-                return (d[u.mapY]?.[u.mapX]??-1)>=0;
-            }
-            return area.cells.some(k=>{
-                const [x,y]=this.xy(k);return this.path(u,[x,y])!=null;
-            });
-        });
+        const sources=(area?.cells||[]).map(k=>this.xy(k)).filter(([x,y])=>!AICellPolicy.assess(unit,x,y).blocked);
+        if(!sources.length)return Infinity;
+        let cost=Infinity;
+        if(typeof this.ai.getMultiSourceDistanceMap==='function')
+        {
+            const d=this.ai.getMultiSourceDistanceMap(unit,sources,{reverse:true,onUnit:()=>true}).distances;
+            const value=d[unit.mapY]?.[unit.mapX];if(value>=0)cost=value;
+        }
+        else for(const target of sources)
+        {
+            const p=this.path(unit,target);if(p)cost=Math.min(cost,p.cost);
+        }
+        return Math.ceil(cost/Math.max(1,unit.config?.features?.move||1));
     }
+    reachable(group,area){return group.every(u=>Number.isFinite(this.eta(u,area)));}
     select(group,goal,graph,turn)
     {
         const approaches=this.approach(group,goal,graph);

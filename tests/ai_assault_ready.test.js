@@ -80,6 +80,8 @@ assert.deepEqual(Array.from(ai.navigator.routeToArea(u1,exact,'balanced').finish
 
 // READY #1: small deficit, one actual existing reinforcement, not a future summon.
 const reserve=unit(friend,5,8),third=unit(friend,6,8);
+// Current defenders, not a stale initial strength target, determine READY CHECK.
+const defenders=[unit(enemy,24,4),unit(enemy,25,4)];
 const plannerState={key:'wizard:1',type:'ATTACK_WIZARD',phase:'ASSEMBLING',
     status:'ASSEMBLING',zoneId:2,targetPlayerIndex:1,requiredStrength:14,
     initialGroup:[u1.id,u2.id,third.id],reinforcementMembers:[],
@@ -107,13 +109,14 @@ assert.equal(plannerState.reinforcementMembers.length,0);
 const fresh={...plannerState,phase:'WAIT_REINFORCEMENTS',status:'WAIT_REINFORCEMENTS',finished:false,
     initialGroup:[u1.id,u2.id,third.id],reinforcementWaitUsed:true,
     reinforcementMembers:[reserve.id],waitDeadline:planner.turn,requiredStrength:18};
-reserve.died=true;
+reserve.died=true;defenders.push(unit(enemy,23,4));
 planner.goals.set('wizard:1',fresh);
 planner.advanceOperation(fresh,graph,new Set());
 assert.equal(fresh.phase,'ABORTED','second insufficient check aborts');
 assert(planner.cooldowns.get('wizard:1')>planner.turn);
 assert(!planner.goalEvents.some(e=>e.status==='COMPLETED'));
 // Capture succeeds from physical occupancy; large arena does not need HOLD.
+for(const u of defenders)u.died=true;
 const capture={key:'zone:2',type:'CAPTURE_ZONE',phase:'ASSAULT',zoneId:2,
     requiredStrength:4,initialGroup:[u1.id],reinforcementMembers:[],assaultInitialStrength:4};
 planner.goals.set(capture.key,capture);u1.mapX=24;u1.mapY=5;
