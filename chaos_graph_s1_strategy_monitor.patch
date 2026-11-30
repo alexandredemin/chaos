@@ -1,0 +1,692 @@
+diff --git a/Html/aicontrol/GRAPH_S1_STRATEGY_MONITOR.md b/Html/aicontrol/GRAPH_S1_STRATEGY_MONITOR.md
+new file mode 100644
+index 0000000..27f00c2
+--- /dev/null
++++ b/Html/aicontrol/GRAPH_S1_STRATEGY_MONITOR.md
+@@ -0,0 +1,49 @@
++# Graph S1.2 — Strategy Monitor
++
++Baseline: `chaos(2).zip` (includes S1.1 Assembly Fix). No strategic or tactical algorithm changes.
++
++## Install
++
++From the repository directory containing `index.html`:
++
++```sh
++git apply --check chaos_graph_s1_strategy_monitor.patch
++git apply chaos_graph_s1_strategy_monitor.patch
++```
++
++Alternatively copy the supplied changed files into the corresponding paths in the game directory. Do not copy the packaging README into the game. Use Ctrl+F5 after installation (browser caching previously kept old AI code active).
++
++## Controls
++
++- F9: open/close the non-modal right-side Strategy Monitor. Closing clears its overlay.
++- Auto follow (initial mode): follow the current computer wizard, using the existing `turn_started` event. On human/independent turns hide the overlay, retain the last inspected computer's details.
++- Manual: select a player by clicking its name, Show, or `[` / `]` while the panel is open. Manual ignores turn changes. Click Showing to hide, or select Off. Off preserves the selected player's report.
++- Per-player planner dropdown: uses the existing `AIControl.setStrategicPlanner` API, not an immediate planning call. The next strategic planning call uses the selected algorithm. Changing a planner creates its new instance, as in F8; do not switch a committed operation unless intentionally testing planner switching.
++- Max active goals: per-player Graph S1 setting, next planning call; same non-persisted configuration semantics as F8.
++- Candidates / allocation / operation details: expand to view the existing Graph diagnostic report. The main panel shows actual current orders, assigned/available strength, assembly arrival (computed from live positions), last READY CHECK figures and deadlines. These two arrival/readiness figures may legitimately differ between strategic turns.
++- Export snapshot: same `chaos-ai-debug-v1` format; includes `selectedPlayer`, `strategyPlayers` for living computer wizards (Graph state, current orders and last available decision), and `graph` for the selected Graph player. Full gameSave includes all players. No selected tactical unit is required. No tactical plan is recalculated by the F9 exporter. Like the existing F8 exporter, it calls saveGame() and updates the normal localStorage save.
++
++F6/F7/F8 tactical controls remain available. F8 and F9 share a renderer implementation with distinct ownership. If F8 explicitly shows its strategy overlay, F9 switches to Off; enabling a F9 overlay disables only the F8 strategy overlay, not tactical overlays. At most one strategic overlay is drawn at a time. F8 strategy category remains for compatibility and has a shortcut to F9. Legacy shows real orders and target lines, not invented Graph goals. Restored operations can be inspected before the next plan; complete candidate/geometry detail requires the next real planning call.
++
++## Changed files
++
++- `Html/aicontrol/aistrategymonitor.js` — shared diagnostic view/overlay and new panel.
++- `Html/aicontrol/aitest.js` — shared strategy renderer and graph snapshot serialization; optional player-level export; F8 shortcut.
++- `Html/gamescene.js` — attach/tick monitor; cleans up on scene shutdown.
++- `index.html` — load the new module before AITest.
++- `tests/ai_strategy_monitor.test.js` — integration harness (Node, no dependencies).
++- This README.
++
++The panel refresh is throttled to 200ms and only runs while visible; turn transitions refresh immediately. Map graphics are invalidated on player/planner/phase/position/order/mask changes. No AI planning is triggered by display updates. No history recorder or persistent logging is added (S1.3 is separate).
++
++## Tests
++
++```sh
++node tests/ai_strategy_monitor.test.js
++node tests/ai_assault_lifecycle.test.js
++node tests/ai_assault_ready.test.js
++node tests/ai_assembly_fix.test.js
++node tests/ai_graph_allocation_assembly.test.js
++```
++
++The new harness uses the shipped Graph state, AIOrder, event bus, and monitor with simulated DOM and Phaser graphics. Checks automatic/manual/off modes, roster filtering, per-player planner selection, max goals, live arrival, F8 isolation, snapshot serialization, death and shutdown cleanup. Browser smoke was attempted but Chromium in the test environment blocks both localhost and file URLs (`ERR_BLOCKED_BY_ADMINISTRATOR`), so actual visual layout and a complete Phaser game are not verified. Manual check: start two or more computer players, press F9, follow their turns, switch to Manual, export JSON, close/reopen, then use F8 tactical tests.
+diff --git a/Html/aicontrol/aistrategymonitor.js b/Html/aicontrol/aistrategymonitor.js
+new file mode 100644
+index 0000000..3a9c8ae
+--- /dev/null
++++ b/Html/aicontrol/aistrategymonitor.js
+@@ -0,0 +1,304 @@
++// Player-level diagnostics. Reading the monitor never runs a strategic or tactical plan.
++class AIStrategyView
++{
++	static planner(player){return player?.aiControl?.strategicPlanner||null;}
++	static graph(player)
++	{
++		const planner=this.planner(player);
++		return planner instanceof GraphStrategicPlanner?planner:null;
++	}
++	static fighters(player){return (player?.units||[]).filter(u=>u&&!u.died&&u!==player.wizard);}
++	static order(unit){return unit.aiControl?.order||null;}
++	static orderLabel(unit)
++	{
++		const order=this.order(unit),type=AIOrder.type(order),reason=AIOrder.reason(order);
++		return reason==='intercept'?'INTERCEPT':type==='engage'?'ENGAGE'+(reason?' '+reason:''):(type||'idle').toUpperCase();
++	}
++	static name(unit){return (unit.config?.name||'unit')+' #'+unit.id;}
++	static report(planner,goal)
++	{
++		const members=this.fighters(planner.ai.player).filter(u=>planner.assignments.get(u)===goal.key);
++		const detached=members.filter(u=>AIOrder.is(this.order(u),'intercept'));
++		const deployed=members.filter(u=>!detached.includes(u));
++		const total=members.reduce((n,u)=>n+planner.strength(u),0),effective=deployed.reduce((n,u)=>n+planner.strength(u),0);
++		return {members,detached,deployed,total,effective,supplyRatio:goal.required>0?effective/goal.required:0};
++	}
++	// Use the latest decision, supplemented by restored operation state before the next plan.
++	static goals(planner)
++	{
++		if(!planner)return [];
++		return (planner.activeKeys||[]).map(key=>{
++			const state=planner.goals.get(key),decision=planner.lastDecision?.goals?.find(g=>g.key===key);
++			if(!state||state.finished)return null;
++			const target=state.type==='ATTACK_WIZARD'&&!decision?players[Number(key.split(':')[1])]?.wizard:null;
++			const zone=planner.lastGraph?.zones?.find(z=>z.id===state.zoneId);
++			return {...decision,...state,required:state.requiredStrength??decision?.required,
++				value:state.goalValue??decision?.value,phase:state.phase||state.status,status:state.phase||state.status,
++				x:target&&!target.died?target.mapX:decision?.x??zone?.x,
++				y:target&&!target.died?target.mapY:decision?.y??zone?.y};
++		}).filter(Boolean);
++	}
++	static graphDiagnostics(graph)
++	{
++		return {turn:graph.turn,activeKeys:[...(graph.activeKeys||[])],
++			assignments:[...(graph.assignments||new Map())].map(([u,key])=>[u?.id,key]),
++			goals:(graph.lastDecision?.goals||[]).map(g=>({key:g.key,type:g.type,
++				status:g.status,required:g.required,value:g.value,zoneId:g.zoneId,
++				x:g.x,y:g.y,readiness:g.readiness,goalScore:g.goalScore,
++				assigned:g.assigned?.map(a=>({unitId:a.unit.id,strength:a.strength,travel:a.travel,
++					travelFactor:a.travelFactor,switchFactor:a.switchFactor,quality:a.quality})),
++				readyStrength:g.readyStrength,pendingStrength:g.pendingStrength,potentialStrength:g.potentialStrength,
++				requiredAtReady:g.requiredAtReady,pendingMembers:g.pendingMembers,
++				assemblyDeadline:g.assemblyDeadline,assemblyHardDeadline:g.assemblyHardDeadline,
++				waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision,assembly:g.assembly,assemblySelection:g.assemblySelection})),
++			score:graph.lastDecision?.score,reason:graph.lastDecision?.reason,
++			candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required})),
++			allocationDiagnostics:graph.lastDecision?.allocationDiagnostics,
++			state:graph.exportState(),events:graph.goalEvents.slice()};
++	}
++
++	static playerDiagnostics(player)
++	{
++		const graph=this.graph(player);
++		return {player:player.name,playerIndex:players.indexOf(player),planner:player.aiControl.getStrategicPlannerName(),
++			wizardId:player.wizard?.id??null,graph:graph?this.graphDiagnostics(graph):null,
++			orders:this.fighters(player).map(u=>{const o=this.order(u);return {unitId:u.id,name:u.config?.name,
++				type:AIOrder.type(o),reason:AIOrder.reason(o),targetId:AIOrder.target(o)?.id??null,targetPos:AIOrder.targetPos(o)};})};
++	}
++	static number(n){return Number.isFinite(n)?Number(n.toFixed(2)).toString():'—';}
++	static summary(player)
++	{
++		const graph=this.graph(player),fighters=this.fighters(player),lines=[];
++		const intercept=fighters.filter(u=>AIOrder.is(this.order(u),'intercept')).length;
++		const guard=fighters.filter(u=>AIOrder.is(this.order(u),'guard')).length;
++		lines.push('Fighters: '+fighters.length+' | GUARD: '+guard+' | INTERCEPT: '+intercept);
++		if(graph)
++		{
++			const d=graph.lastDecision;
++			lines.push('Strategic turn '+graph.turn+' | Score '+this.number(d?.score)+(d?.reason?' | '+d.reason:''));
++			if(!d)lines.push('No new decision yet; showing restored/current assignments.');
++			for(const g of this.goals(graph))
++			{
++				const live=this.report(graph,g),n=this.number.bind(this);
++				lines.push('',g.type+'  '+g.key+'  ['+g.status+']',
++					'  Assigned '+n(live.total)+' / '+n(g.required)+' ('+Math.round(Math.min(1,g.required>0?live.total/g.required:0)*100)+'%) | Available '+n(live.effective)+' | Value '+n(g.value));
++				if(g.assembly&&['ASSEMBLING','WAIT_REINFORCEMENTS'].includes(g.status))
++				{
++					const cells=new Set(g.assembly.cells),arrived=live.deployed.filter(u=>cells.has(u.mapY*map.width+u.mapX));
++					const ready=arrived.reduce((v,u)=>v+graph.strength(u),0);
++					lines.push('  Assembly '+g.assembly.center.join(',')+' | cells '+g.assembly.capacity+'/'+g.assembly.required,
++						'  Arrived now: '+arrived.length+'/'+live.members.length+' | Strength '+n(ready)+' / '+n(g.requiredAtReady??g.required),
++						'  Last check: ready '+n(g.readyStrength)+' pending '+n(g.pendingStrength)+' potential '+n(g.potentialStrength),
++						'  Deadline '+(g.waitDeadline??g.assemblyDeadline??'—')+' | Hard '+(g.assemblyHardDeadline??'—'));
++					if(g.assemblyDecision)lines.push('  '+g.assemblyDecision.decision+': '+g.assemblyDecision.reason);
++				}
++				lines.push('  '+(live.members.map(u=>this.name(u)+(live.detached.includes(u)?' (INT)':'')).join(', ')||'No members'));
++			}
++			if(!graph.activeKeys.length)lines.push('No active strategic goals.');
++		}
++		else lines.push(player.aiControl.getStrategicPlannerName()==='graph'?'Graph S1: waiting for first planning call.':'Legacy / current orders (no Graph lifecycle).');
++		lines.push('','Current orders:');
++		for(const u of fighters)
++		{
++			const order=this.order(u),target=AIOrder.target(order),pos=AIOrder.goal(order);
++			lines.push(this.name(u)+' @ '+u.mapX+','+u.mapY+'  '+this.orderLabel(u)+
++				(target&&!target.died?' → '+this.name(target):pos?' → '+pos.join(','):'')+
++				(graph?.assignments.has(u)?' ['+graph.assignments.get(u)+']':''));
++		}
++		return lines.join('\n');
++	}
++}
++
++// A renderer instance owns only its own Phaser objects (F8 and F9 are independent).
++class AIStrategyOverlay
++{
++	objects=[];
++	stamp=null;
++	player=null;
++	scene=null;
++	planner=null;
++	clear()
++	{
++		for(const obj of this.objects)if(obj?.active!==false&&obj?.scene)obj.destroy();
++		this.objects=[];this.stamp=null;this.player=null;this.scene=null;this.planner=null;
++	}
++	refresh(player,scene,force=false)
++	{
++		if(!player?.wizard||player.wizard.died||!scene?.add||!map){this.clear();return;}
++		const ai=player.aiControl;if(!ai?.getStrategicPlannerName){this.clear();return;}
++		const graph=AIStrategyView.graph(player),goals=AIStrategyView.goals(graph);
++		const fighters=AIStrategyView.fighters(player),W=map.tileWidth||16,H=map.tileHeight||16;
++		const stamp=JSON.stringify([ai.getStrategicPlannerName(),graph?.turn,player.wizard.mapX,player.wizard.mapY,
++			goals.map(g=>[g.key,g.status,g.x,g.y,g.required,g.requiredAtReady,g.assembly?.cells]),fighters.map(u=>{
++				const order=AIStrategyView.order(u);return [u.id,u.mapX,u.mapY,u.features?.health,graph?.assignments.get(u),
++					AIStrategyView.orderLabel(u),AIOrder.target(order)?.id,AIOrder.goal(order)];})]);
++		if(!force&&this.player===player&&this.scene===scene&&this.planner===ai.strategicPlanner&&this.stamp===stamp)return;
++		this.clear();this.player=player;this.scene=scene;this.planner=ai.strategicPlanner;this.stamp=stamp;
++		const gfx=scene.add.graphics();gfx.setDepth(20003);this.objects.push(gfx);
++		const anchor=(x,y)=>{const p=map.tileToWorldXY(x,y);return {x:p.x+W/2,y:p.y+H/2};};
++		const label=(x,y,text,color='#ffffff',depth=20005)=>{
++			const p=map.tileToWorldXY(x,y),obj=scene.add.text(p.x,p.y-7,text,
++				{font:'6px monospace',color,backgroundColor:'#161616',resolution:5});
++			obj.setDepth(depth);this.objects.push(obj);
++		};
++		for(const g of goals)
++		{
++			const live=AIStrategyView.report(graph,g),assembling=g.assembly&&['ASSEMBLING','WAIT_REINFORCEMENTS'].includes(g.status);
++			const color=g.type==='HOLD_ZONE'?0x64d89c:g.type==='CAPTURE_ZONE'?0xffc04a:0xff7070;
++			if(assembling)
++			{
++				gfx.fillStyle(0x39b9ad,.20);
++				for(const k of g.assembly.cells){const p=map.tileToWorldXY(k%map.width,Math.floor(k/map.width));gfx.fillRect(p.x,p.y,W,H);}
++				const cells=new Set(g.assembly.cells),ready=live.deployed.filter(u=>cells.has(u.mapY*map.width+u.mapX)).reduce((n,u)=>n+graph.strength(u),0);
++				label(...g.assembly.center,'ASSEMBLY '+AIStrategyView.number(ready)+'/'+AIStrategyView.number(g.requiredAtReady??g.required),'#8fffe9',20004);
++			}
++			if(!Number.isFinite(g.x)||!Number.isFinite(g.y))continue;
++			const a=anchor(g.x,g.y);gfx.lineStyle(2,color,.95);gfx.strokeCircle(a.x,a.y,Math.max(5,W*.38));
++			const executing=['ASSAULT','EXECUTING'].includes(g.status),ratio=executing?live.supplyRatio:Math.min(1,live.supplyRatio);
++			const phase={PREPARING:'PREP',ASSEMBLING:'ASM',WAIT_REINFORCEMENTS:'WAIT',ASSAULT:'ATK',EXECUTING:'SUP'}[g.status]||g.status;
++			const name=(g.type==='HOLD_ZONE'?'H':g.type==='CAPTURE_ZONE'?'C':'A')+' Z'+(g.zoneId??'?')+' '+phase+' '+Math.round(ratio*100)+'%';
++			label(g.x,g.y,name,'#ffffff',20004);
++			for(const u of live.members){const b=anchor(u.mapX,u.mapY);gfx.lineStyle(1,color,live.detached.includes(u)?.25:.65);gfx.lineBetween(b.x,b.y,a.x,a.y);}
++		}
++		for(const u of fighters)
++		{
++			const order=AIStrategyView.order(u),key=graph?.assignments.get(u),intercept=AIOrder.is(order,'intercept');
++			let name=AIStrategyView.orderLabel(u);
++			if(intercept)name+=' → '+(AIOrder.target(order)?.config?.name||'?');
++			else if(key)name+=' '+key.replace('wizard:','W').replace('zone:','Z');
++			const pos=AIOrder.goal(order);
++			if(pos&&(!graph||intercept||!goals.some(g=>g.key===key&&Number.isFinite(g.x)&&Number.isFinite(g.y))))
++			{
++				const a=anchor(u.mapX,u.mapY),b=anchor(...pos);
++				gfx.lineStyle(1,intercept?0xff7070:0xa8c7ff,.65);gfx.lineBetween(a.x,a.y,b.x,b.y);
++			}
++			label(u.mapX,u.mapY,name,intercept?'#ff7777':'#ffffff');
++		}
++	}
++}
++
++const AIStrategyMonitor={
++	visible:false,mode:'auto',scene:null,selected:null,turnPlayer:null,lastTick:0,
++	renderer:new AIStrategyOverlay(),panel:null,rows:new Map(),unsubscribe:null,
++	init()
++	{
++		document.addEventListener('keydown',e=>{
++			if(e.key==='F9'){e.preventDefault();if(!e.repeat)this.visible?this.close():this.open();return;}
++			if(!this.visible||e.repeat||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName)||e.target?.isContentEditable)return;
++			if(e.key==='['||e.key===']'){e.preventDefault();this.cycle(e.key==='['?-1:1);}
++		},true);
++	},
++	attach(scene)
++	{
++		this.detach();this.scene=scene;this.turnPlayer=null;this.selected=null;this.lastTick=-Infinity;
++		this.unsubscribe=ScenarioEvents.on('turn_started',e=>{this.turnPlayer=e.player;this.refresh(true);});
++		scene.events.once('shutdown',()=>{if(this.scene===scene)this.detach();});
++	},
++	detach()
++	{
++		this.unsubscribe?.();this.unsubscribe=null;this.close();this.scene=null;this.selected=null;this.turnPlayer=null;this.rows.clear();
++		if(this.roster)this.roster.replaceChildren();
++		if(this.notice)this.notice.textContent='';
++	},
++	eligible(){return this.scene?players.filter(p=>p.control===PlayerControl.computer&&!p.isIndependent&&p.wizard&&!p.wizard.died&&p.aiControl):[];},
++	open()
++	{
++		if(!this.scene)return;
++		this.ensureUI();this.visible=true;this.panel.style.display='block';this.takeOverlay();this.refresh(true);
++	},
++	close(){this.visible=false;this.renderer.clear();if(this.panel)this.panel.style.display='none';},
++	takeOverlay()
++	{
++		if(this.visible&&this.mode!=='off'&&typeof AITest!=='undefined'&&AITest.guardOverlayMode==='strategy:goals')AITest.setGuardOverlayMode('none');
++	},
++	setMode(mode)
++	{
++		if(!['auto','manual','off'].includes(mode))return;
++		this.mode=mode;this.takeOverlay();this.refresh(true);
++	},
++	select(player){if(!this.eligible().includes(player))return;this.selected=player;this.setMode('manual');},
++	cycle(delta)
++	{
++		const list=this.eligible();if(!list.length)return;
++		const i=list.indexOf(this.selected);this.select(list[(i<0?(delta>0?0:list.length-1):(i+delta+list.length)%list.length)]);
++	},
++	changePlanner(player,id)
++	{
++		if(!this.eligible().includes(player)||!AIStrategicPlannerRegistry.has(id))return;
++		if(player.aiControl.getStrategicPlannerName()!==id)player.aiControl.setStrategicPlanner(id);
++		this.notice.textContent=player.name+': '+id+' — next strategic planning call';this.refresh(true);
++	},
++	ensureUI()
++	{
++		if(this.panel)return;
++		const el=(tag,text,parent)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(parent)parent.appendChild(e);return e;};
++		this.panel=el('section','',document.body);this.panel.id='aiStrategyMonitor';
++		this.panel.style.cssText='position:fixed;right:8px;top:8px;width:365px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;box-sizing:border-box;padding:12px;background:rgba(15,18,22,.95);color:#eee;border:1px solid #77808c;border-radius:4px;z-index:3000002;font:12px monospace;display:none';
++		this.panel.setAttribute('aria-label','AI Strategy Monitor');
++		for(const type of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','wheel','click'])this.panel.addEventListener(type,e=>e.stopPropagation());
++		const row=parent=>{const r=el('div','',parent);r.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:7px';return r;};
++		this.button=(text,handler,parent)=>{const b=el('button',text,parent);b.type='button';b.style.cssText='background:#29313b;color:#eee;border:1px solid #687481;padding:4px 7px;cursor:pointer;font:12px monospace';b.onclick=handler;return b;};
++		this.selectBox=(values,handler,parent)=>{const s=el('select','',parent);s.style.cssText='background:#222a32;color:#eee;border:1px solid #687481;padding:4px;font:12px monospace';for(const [v,t] of values){const o=el('option',t,s);o.value=v;}s.onchange=()=>handler(s.value);return s;};
++		const header=row(this.panel);const title=el('strong','AI Strategy Monitor · F9',header);title.style.flex='1';this.button('×',()=>this.close(),header).title='Close monitor';
++		const modes=row(this.panel);el('span','Overlay:',modes);this.modeSelect=this.selectBox([['auto','Auto follow'],['manual','Manual'],['off','Off']],v=>this.setMode(v),modes);
++		this.roster=el('div','',this.panel);
++		const nav=row(this.panel);this.button('‹ [',()=>this.cycle(-1),nav);this.heading=el('strong','',nav);this.heading.style.flex='1';this.button('] ›',()=>this.cycle(1),nav);
++		this.limitRow=row(this.panel);el('span','Max active goals:',this.limitRow);this.limit=this.selectBox([['1','1'],['2','2'],['3','3']],v=>{
++			const graph=AIStrategyView.graph(this.selected);if(graph){graph.config.maxActiveGoals=Number(v);this.notice.textContent='Goal limit applies at next planning';}
++		},this.limitRow);
++		this.summary=el('pre','',this.panel);this.summary.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:8px;border:1px solid #515b65;line-height:1.45';
++		const details=el('details','',this.panel);this.details=details;el('summary','Candidates / allocation / operation details',details);this.detail=el('pre','',details);this.detail.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font:11px monospace;max-height:260px;overflow:auto';details.ontoggle=()=>{if(details.open)this.refresh();};
++		const footer=row(this.panel);this.button('Export snapshot (.json)',()=>{
++			const ok=AITest.exportGameDiagnostics({player:this.selected,players:this.eligible()});this.notice.textContent=ok?'Snapshot exported (all active computer players)':'Export failed — see console';
++		},footer);
++		this.notice=el('div','',this.panel);this.notice.style.cssText='color:#aab8c5;margin-top:6px';
++		el('div','[ / ] = select player · F9 = close · Human turn: Auto hides overlay',this.panel).style.color='#9da9b5';
++	},
++	updateRows(list)
++	{
++		if(list.length!==this.rows.size||list.some(p=>!this.rows.has(p)))
++		{
++			this.roster.replaceChildren();this.rows.clear();
++			for(const p of list)
++			{
++				const r=document.createElement('div');r.style.cssText='display:flex;align-items:center;gap:6px;margin:5px 0';this.roster.appendChild(r);
++				const name=this.button(p.name,()=>this.select(p),r);name.style.flex='1';
++				const planner=this.selectBox(AIStrategicPlannerRegistry.list().map(id=>[id,id==='graph'?'Graph S1':id==='legacy'?'Legacy':id]),id=>this.changePlanner(p,id),r);
++				const eye=this.button('Show',()=>this.renderer.player===p?this.setMode('off'):this.select(p),r);this.rows.set(p,{name,planner,eye});
++			}
++		}
++		for(const [p,r] of this.rows)
++		{
++			r.name.textContent=(p===this.turnPlayer?'▶ ':'')+p.name;r.name.style.borderColor=p===this.selected?'#8ad6ab':'#687481';
++			if(document.activeElement!==r.planner)r.planner.value=p.aiControl.getStrategicPlannerName();
++			const showing=this.mode!=='off'&&(this.mode==='auto'?p===this.turnPlayer:p===this.selected);
++			r.eye.textContent=showing?'Showing':'Show';r.eye.setAttribute('aria-pressed',String(showing));
++		}
++	},
++	tick(scene)
++	{
++		if(!this.visible||scene!==this.scene)return;
++		const now=performance.now();if(now-this.lastTick<200)return;this.lastTick=now;this.refresh();
++	},
++	refresh(force=false)
++	{
++		if(!this.visible||!this.scene||!this.panel)return;
++		const list=this.eligible();
++		if(this.mode==='auto'&&list.includes(this.turnPlayer))this.selected=this.turnPlayer;
++		if(!list.includes(this.selected))this.selected=list[0]||null;
++		this.modeSelect.value=this.mode;this.updateRows(list);
++		const p=this.selected,graph=AIStrategyView.graph(p);
++		this.heading.textContent=p?p.name+(p===this.turnPlayer?' · active turn':''):'No computer wizards';
++		this.limitRow.style.display=graph?'flex':'none';if(graph&&document.activeElement!==this.limit)this.limit.value=String(graph.config.maxActiveGoals);
++		const summary=p?AIStrategyView.summary(p):'No living computer-controlled wizard.';
++		if(this.summary.textContent!==summary)this.summary.textContent=summary;
++		if(this.details.open)
++		{
++			const detail=graph?AITest.formatGraphDecision(graph):p?.aiControl.getStrategicPlannerName()==='graph'?'Waiting for the first Graph S1 planning call.':'Graph-specific details are unavailable for Legacy.';
++			if(this.detail.textContent!==detail)this.detail.textContent=detail;
++		}
++		const overlay=this.mode==='auto'?(list.includes(this.turnPlayer)?this.turnPlayer:null):this.mode==='manual'?p:null;
++		if(overlay)this.renderer.refresh(overlay,this.scene,force);else this.renderer.clear();
++	}
++};
++AIStrategyMonitor.init();
+diff --git a/Html/aicontrol/aitest.js b/Html/aicontrol/aitest.js
+index 162a36d..8f08326 100644
+--- a/Html/aicontrol/aitest.js
++++ b/Html/aicontrol/aitest.js
+@@ -457,7 +457,9 @@ const AITest = {
+             }
+             const note=document.createElement('div');note.style.cssText='margin-top:8px;color:#bbb;font-size:12px';
+             note.textContent='Per-player setting. Changes are used at the next strategic planning call; tactical execution and independent units are unchanged.';
+-            strategy.appendChild(note);test.appendChild(strategy);
++            strategy.appendChild(note);
++            strategy.appendChild(this.button('Open Strategy Monitor (F9)',()=>AIStrategyMonitor.open()));
++            test.appendChild(strategy);
+         }
+         const overlayRow=document.createElement('div');overlayRow.style.marginTop='8px';overlayRow.append('AI overlay: ');
+         const options=overlays[this.menuCategory]||overlays.orders;
+@@ -616,6 +618,7 @@ const AITest = {
+ 	setGuardOverlayMode(mode)
+ 	{
+ 		this.guardOverlayMode=mode||'none';
++		if(this.guardOverlayMode==='strategy:goals'&&typeof AIStrategyMonitor!=='undefined'&&AIStrategyMonitor.visible)AIStrategyMonitor.setMode('off');
+ 		this.guardOverlaySignature=null;
+ 		if(this.guardOverlayMode==='none')this.clearGuardOverlay();
+ 		else this.refreshGuardOverlay(true);
+@@ -623,8 +626,9 @@ const AITest = {
+ 		if(this.menu&&this.menu.style.display!=='none')this.renderMenu();
+ 	},
+ 
+-	clearGuardOverlay()
++	clearGuardOverlay(clearStrategy=true)
+ 	{
++		if(clearStrategy)this.strategyRenderer?.clear();
+ 		for(const obj of this.guardOverlayObjects)
+ 		{
+ 			if(obj&&obj.active!==false&&typeof obj.destroy==='function')obj.destroy();
+@@ -1009,7 +1013,7 @@ const AITest = {
+     // Download a faithful game save plus the runtime AI information omitted
+     // by Unit.serialize(): orders, goals and the tactical goal distance matrix.
+     // Nothing is added to game save/load semantics or to Phaser classes.
+-    exportGameDiagnostics()
++    exportGameDiagnostics(options=null)
+     {
+         try
+         {
+@@ -1032,9 +1036,16 @@ const AITest = {
+             const data={
+                 format:'chaos-ai-debug-v1',generatedAt:new Date().toISOString(),
+                 gameSave:saved?JSON.parse(saved):null,
+-                units:allUnits.map(orderInfo),selectedUnit:this.debugUnit?.id??null
++                units:allUnits.map(orderInfo),selectedUnit:options?null:this.debugUnit?.id??null
+             };
+-            const unit=this.debugUnit;
++            if(options)
++            {
++                data.selectedPlayer=options.player?.name??null;
++                data.strategyPlayers=(options.players||[]).map(p=>AIStrategyView.playerDiagnostics(p));
++                const selected=data.strategyPlayers.find(p=>p.player===data.selectedPlayer);
++                if(selected?.graph)data.graph=selected.graph;
++            }
++            const unit=options?null:this.debugUnit;
+             if(unit&&!unit.died&&unit.player?.aiControl)
+             {
+                 try
+@@ -1061,21 +1072,7 @@ const AITest = {
+                 catch(error){data.strategyError=String(error);}
+                 if(graph&&typeof GraphStrategicPlanner!=='undefined'&&graph instanceof GraphStrategicPlanner)
+                 {
+-                    data.graph={turn:graph.turn,activeKeys:[...(graph.activeKeys||[])],
+-                        assignments:[...(graph.assignments||new Map())].map(([u,key])=>[u?.id,key]),
+-                        goals:(graph.lastDecision?.goals||[]).map(g=>({key:g.key,type:g.type,
+-                            status:g.status,required:g.required,value:g.value,zoneId:g.zoneId,
+-                            x:g.x,y:g.y,readiness:g.readiness,goalScore:g.goalScore,
+-                            assigned:g.assigned?.map(a=>({unitId:a.unit.id,strength:a.strength,travel:a.travel,
+-                                travelFactor:a.travelFactor,switchFactor:a.switchFactor,quality:a.quality})),
+-                            readyStrength:g.readyStrength,pendingStrength:g.pendingStrength,potentialStrength:g.potentialStrength,
+-                            requiredAtReady:g.requiredAtReady,pendingMembers:g.pendingMembers,
+-                            assemblyDeadline:g.assemblyDeadline,assemblyHardDeadline:g.assemblyHardDeadline,
+-                            waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision,assembly:g.assembly,assemblySelection:g.assemblySelection})),
+-                        score:graph.lastDecision?.score,reason:graph.lastDecision?.reason,
+-                        candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required})),
+-                        allocationDiagnostics:graph.lastDecision?.allocationDiagnostics,
+-                        state:graph.exportState(),events:graph.goalEvents.slice()};
++                    data.graph=AIStrategyView.graphDiagnostics(graph);
+                 }
+                 try
+                 {
+@@ -1096,12 +1093,14 @@ const AITest = {
+             a.href=url;a.download='chaos-ai-debug-'+Date.now()+'.json';
+             document.body.appendChild(a);a.click();a.remove();
+             setTimeout(()=>URL.revokeObjectURL(url),1000);
+-            this.updateStatus('Exported game save + AI diagnostics',true);
++            if(!options)this.updateStatus('Exported game save + AI diagnostics',true);
++            return true;
+         }
+         catch(error)
+         {
+             console.error('AITest export failed',error);
+-            this.updateStatus('Export failed: '+String(error),true);
++            if(!options)this.updateStatus('Export failed: '+String(error),true);
++            return false;
+         }
+     },
+ 
+@@ -1156,13 +1155,13 @@ const AITest = {
+         if(!d)return 'Graph S1 has not planned yet. Advance a strategic AI turn.';
+         const available=d.available??0,guardCount=planner.ai.player.units.filter(u=>u&&!u.died&&
+             u!==planner.ai.player.wizard&&!planner.assignments.has(u)&&
+-            !AIOrder.is(planner.ai.getOrder(u),'intercept')).length;
+-        const interceptors=planner.ai.player.units.filter(u=>u&&!u.died&&AIOrder.is(planner.ai.getOrder(u),'intercept'));
++            !AIOrder.is(AIStrategyView.order(u),'intercept')).length;
++        const interceptors=planner.ai.player.units.filter(u=>u&&!u.died&&AIOrder.is(AIStrategyView.order(u),'intercept'));
+         const lines=['TURN '+d.turn+' score '+(d.score??0).toFixed(2)+' | '+(d.reason||'')+
+             ' | available '+available+' | GUARD '+guardCount+' | interceptors '+interceptors.length];
+         for(const g of d.goals||[])
+         {
+-            const live=planner.goalReport(g),ratio=Math.round(live.supplyRatio*100);
++            const live=AIStrategyView.report(planner,g),ratio=Math.round(live.supplyRatio*100);
+             lines.push(g.type+' Z'+g.zoneId+' '+g.status+' value='+g.value.toFixed(1)+
+                 ' strength='+live.effective.toFixed(1)+'/'+g.required.toFixed(1)+
+                 (['ASSAULT','EXECUTING'].includes(g.phase||g.status)?' supply='+ratio+'%':' ready='+Math.round(g.readiness*100)+'%')+
+@@ -1201,7 +1200,7 @@ const AITest = {
+             lines.push('  '+g.type+' Z'+g.zoneId+' value='+g.value.toFixed(1)+' req='+g.required.toFixed(1));
+         for(const u of interceptors)
+         {
+-            const enemy=AIOrder.target(planner.ai.getOrder(u)),key=planner.assignments.get(u);
++            const enemy=AIOrder.target(AIStrategyView.order(u)),key=planner.assignments.get(u);
+             lines.push('INTERCEPT '+(u.config?.name||u.id)+' → '+(enemy?.config?.name||enemy?.id||'?')+
+                 (key?' (assigned '+key+')':''));
+         }
+@@ -1214,77 +1213,14 @@ const AITest = {
+         return lines.join('\n');
+     },
+ 
+-	// Diagnostic-only drawing. Graph S1 never modifies unit orders here.
+-    refreshStrategyOverlay(force=false)
+-    {
+-        const ai=this.debugUnit?.player?.aiControl,scene=this.debugUnit?.scene;
+-        const planner=ai?.getStrategicPlanner?.();
+-        if(typeof GraphStrategicPlanner==='undefined'||!(planner instanceof GraphStrategicPlanner)||!scene?.add||!planner.lastGraph)
+-        {this.clearGuardOverlay();this.guardOverlaySignature=null;return;}
+-        const d=planner.lastDecision;
+-        const liveUnits=ai.player.units.filter(u=>u&&!u.died);
+-        // Movement, orders, intercepts, deaths and assignment changes invalidate
+-        // the overlay. AITest.tick() already throttles redraws to ~250 ms; no
+-        // instrumentation is needed in Unit, GameScene or the tactical executor.
+-        const stamp=['strategy',planner.turn,d?.score,planner.activeKeys.join(','),this.debugUnit?.id,
+-            ...liveUnits.map((u,i)=>{
+-                const order=ai.getOrder(u),state=order?AIOrder.state(order):null;
+-                const target=AIOrder.target(order);
+-                return [i,u.mapX,u.mapY,AIOrder.type(order),AIOrder.reason(order),
+-                    planner.assignments.get(u)||'',state?.graphGoalKey||'',target?.id||'',target?.died||false].join(':');
+-            })].join('|');
+-        if(!force&&stamp===this.guardOverlaySignature)return;
+-        this.guardOverlaySignature=stamp;this.clearGuardOverlay();
+-        const gfx=scene.add.graphics();this.guardOverlayObjects.push(gfx);
+-        const W=map.tileWidth||16,H=map.tileHeight||16;
+-        // Compact fixed assembly area: green filled squares for actual allowed
+-        // cells, not a circle through walls or the enemy's objective room.
+-        for(const goal of d?.goals||[])if(goal.assembly&&
+-            ['ASSEMBLING','WAIT_REINFORCEMENTS'].includes(goal.phase||goal.status))
+-        {
+-            gfx.fillStyle(0x39b9ad,.17);
+-            for(const k of goal.assembly.cells)
+-            {
+-                const x=k%map.width,y=Math.floor(k/map.width),p=map.tileToWorldXY(x,y);
+-                gfx.fillRect(p.x,p.y,W,H);
+-            }
+-        }
+-        const anchor=(x,y)=>{const p=map.tileToWorldXY(x,y);return {x:p.x+W/2,y:p.y+H/2};};
+-        for(const g of d?.goals||[])
+-        {
+-            const live=planner.goalReport(g),a=anchor(g.x,g.y);
+-            const color=g.type==='HOLD_ZONE'?0x64d89c:g.type==='CAPTURE_ZONE'?0xffc04a:0xff7070;
+-            gfx.lineStyle(2,color,.95);gfx.strokeCircle(a.x,a.y,Math.max(5,W*.38));
+-            const ratio=['ASSAULT','EXECUTING'].includes(g.phase||g.status)?live.supplyRatio:g.readiness;
+-            const percentage=Math.round(ratio*100);
+-            const name=(g.type==='HOLD_ZONE'?'H':g.type==='CAPTURE_ZONE'?'C':'A')+' Z'+g.zoneId+
+-                ' '+(g.status==='EXECUTING'?'SUP ':'READY ')+percentage+'%';
+-            const p=map.tileToWorldXY(g.x,g.y),label=scene.add.text(p.x,p.y-6,name,
+-                {font:'6px monospace',color:'#ffffff',backgroundColor:'#222222',resolution:5});
+-            label.setDepth(20004);this.guardOverlayObjects.push(label);
+-            for(const unit of live.members)
+-            {
+-                const b=anchor(unit.mapX,unit.mapY),detached=live.detached.includes(unit);
+-                gfx.lineStyle(1,color,detached?.25:.65);gfx.lineBetween(b.x,b.y,a.x,a.y);
+-            }
+-        }
+-        for(const unit of liveUnits)
+-        {
+-            if(unit===ai.player.wizard)continue;
+-            const order=ai.getOrder(unit),type=AIOrder.type(order),reason=AIOrder.reason(order);
+-            const key=planner.assignments.get(unit),zone=key?.startsWith('zone:')?key.slice(5):null;
+-            let labelText=type==='engage'?(reason==='intercept'?'INT':'ENG'):
+-                type==='move_to'?'MOVE':type==='hold'?'HOLD':type==='guard'?'GUARD':(type||'IDLE').toUpperCase();
+-            if(type==='engage'&&reason==='intercept')
+-                labelText+='→'+(AIOrder.target(order)?.config?.name||'?');
+-            else if(zone)labelText+=' Z'+zone;
+-            else if(key?.startsWith('wizard:'))labelText+=' ATTACK';
+-            const p=map.tileToWorldXY(unit.mapX,unit.mapY),label=scene.add.text(p.x,p.y-7,labelText,
+-                {font:'6px monospace',color:reason==='intercept'?'#ff7777':'#ffffff',
+-                    backgroundColor:'#161616',resolution:5});
+-            label.setDepth(20005);this.guardOverlayObjects.push(label);
+-        }
+-    },
++	// F8 keeps its own drawing state; F9 uses a separate renderer instance.
++	refreshStrategyOverlay(force=false)
++	{
++		if(!this.strategyRenderer)this.strategyRenderer=new AIStrategyOverlay();
++		this.clearGuardOverlay(false);
++		const player=this.debugUnit?.player;
++		this.strategyRenderer.refresh(this.debugUnit?.died?null:player,this.debugUnit?.scene,force);
++	},
+ 
+ 	refreshGuardOverlay(force=false)
+ 	{
+diff --git a/Html/gamescene.js b/Html/gamescene.js
+index ee226c8..0af718c 100644
+--- a/Html/gamescene.js
++++ b/Html/gamescene.js
+@@ -105,6 +105,7 @@ var GameScene = new Phaser.Class({
+ 
+         //this.debug = new DebugOverlay(this);
+           
++        if(typeof AIStrategyMonitor !== 'undefined') AIStrategyMonitor.attach(this);
+         startScene.scene.launch('UIScene');
+     },
+ 
+@@ -115,6 +116,7 @@ var GameScene = new Phaser.Class({
+         let pointer = this.input.activePointer;
+ 
+         if(typeof AITest !== 'undefined' && AITest.liveRefresh) AITest.tick();
++        if(typeof AIStrategyMonitor !== 'undefined') AIStrategyMonitor.tick(this);
+         if(pointerBlocked===false && typeof AITest !== 'undefined' && (AITest.pickMode!=null||AITest.consumePointer) && AITest.handlePointer(this,pointer)) return;
+ 
+         if(pointer.isDown && pointerBlocked===false)
+diff --git a/index.html b/index.html
+index 3a298ab..be0d0f3 100644
+--- a/index.html
++++ b/index.html
+@@ -54,6 +54,7 @@
+     <script type="text/javascript" src="Html/aicontrol/aitopologyruntime.js"></script>
+     <script type="text/javascript" src="Html/aicontrol/aiassemblyplanner.js"></script>
+     <script type="text/javascript" src="Html/aicontrol/aigraphstrategicplanner.js"></script>
++    <script type="text/javascript" src="Html/aicontrol/aistrategymonitor.js"></script>
+     <script type="text/javascript" src="Html/aicontrol/aitest.js"></script>
+     <script type="text/javascript" src="Html/aicontrol/behaviors.js"></script>
+     <script type="text/javascript" src="Html/aicontrol/independentai.js"></script>
+diff --git a/tests/ai_strategy_monitor.test.js b/tests/ai_strategy_monitor.test.js
+new file mode 100644
+index 0000000..6e0db9b
+--- /dev/null
++++ b/tests/ai_strategy_monitor.test.js
+@@ -0,0 +1,75 @@
++// S1.2: real monitor, overlay, Graph state and ScenarioEventBus in a minimal DOM/Phaser harness.
++const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
++const root=path.join(__dirname,'..','Html');
++class Element
++{
++	constructor(tag){this.tagName=tag.toUpperCase();this.style={};this.children=[];this.textContent='';this.value='';this.listeners={};this.attributes={};}
++	appendChild(e){this.children.push(e);return e;}
++	replaceChildren(){this.children=[];}
++	setAttribute(k,v){this.attributes[k]=v;}
++	addEventListener(k,v){this.listeners[k]=v;}
++	click(){this.onclick?.();}
++	remove(){}
++}
++const document={body:new Element('body'),listeners:{},activeElement:null,createElement:t=>new Element(t),addEventListener(k,v){(this.listeners[k]??=[]).push(v);}};
++const key=k=>{for(const handler of document.listeners.keydown)handler({key:k,target:document.body,preventDefault(){}});};
++let clock=0,download=null,saveCalls=0,shutdown=null;
++class FakeBlob{constructor(parts){this.parts=parts;}}
++const map={width:30,height:30,tileWidth:16,tileHeight:16,tileToWorldXY(x,y){return {x:x*16,y:y*16};}};
++const scene={events:{once(type,fn){assert.equal(type,'shutdown');shutdown=fn;}},add:{}};
++const drawn=[];
++function graphic(text){const g={scene,active:true,text,destroy(){this.active=false;this.scene=null;},setDepth(){return this;},fillStyle(){},fillRect(){},lineStyle(){},strokeCircle(){},lineBetween(){}};drawn.push(g);return g;}
++scene.add.graphics=()=>graphic();scene.add.text=(x,y,t)=>graphic(t);
++const players=[],units=[],PlayerControl={human:'human',computer:'computer'};
++const context=vm.createContext({console,document,players,units,map,PlayerControl,performance:{now:()=>clock},
++	Blob:FakeBlob,URL:{createObjectURL(blob){download=JSON.parse(blob.parts[0]);return 'blob:test';},revokeObjectURL(){}},
++	setTimeout:()=>{},localStorage:{getItem(){return '{"testSave":true}';}},saveGame(){saveCalls++;},
++	AICombatValue:{unitValue:u=>u.strength},AIAssemblyPlanner:class {constructor(){} }});
++function load(file){vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),context,{filename:file});}
++for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js'])load(f);
++const get=s=>vm.runInContext(s,context),Monitor=get('AIStrategyMonitor'),AITest=get('AITest'),Order=get('AIOrder'),Events=get('ScenarioEvents'),Registry=get('AIStrategicPlannerRegistry');
++Registry.register('legacy',ai=>({ai,plan(){throw Error('monitor must never run plan');}}));
++function makePlayer(name,control,planner='legacy',independent=false)
++{
++	const p={name,control,isIndependent:independent,units:[]};players.push(p);
++	p.aiControl={player:p,strategicPlanner:null,id:planner,getStrategicPlannerName(){return this.id;},getOrder:u=>u.aiControl.order,
++		getStrategicPlanner(){throw Error('monitor must not lazily instantiate a planner');},
++		setStrategicPlanner(id){this.id=id;this.strategicPlanner=Registry.create(id,this);this.strategicPlanner.plan=()=>{throw Error('monitor must never run plan');};}};
++	function unit(id,x,y,name,strength){const u={id,mapX:x,mapY:y,config:{name},strength,features:{health:2},player:p,scene,aiControl:{order:null}};p.units.push(u);units.push(u);return u;}
++	p.wizard=unit(units.length+1,2,2,'wizard',100);p.fighter=unit(units.length+1,4,4,'troll',6);
++	p.fighter.aiControl.order=Order.create('guard',p.wizard);p.aiControl.setStrategicPlanner(planner);return p;
++}
++const p1=makePlayer('Player 1','computer','graph'),p2=makePlayer('Player 2','computer'),human=makePlayer('Human','human'),ind=makePlayer('Independent','computer','legacy',true);
++const graph=p1.aiControl.strategicPlanner,goal={key:'wizard:1',type:'ATTACK_WIZARD',phase:'ASSEMBLING',status:'ASSEMBLING',zoneId:4,requiredStrength:5,goalValue:14,assignedStrength:6,readiness:1,assembly:{center:[4,4],cells:[124,125,154,155],capacity:4,required:4},readyStrength:0,pendingStrength:6,potentialStrength:6,requiredAtReady:5,assemblyDeadline:9,assemblyHardDeadline:16};
++graph.goals.set(goal.key,goal);graph.activeKeys=[goal.key];graph.assignments.set(p1.fighter,goal.key);graph.turn=1;
++graph.lastDecision={turn:1,score:10,goals:[{...goal,x:2,y:2,required:5,value:14}],candidates:[],allocationDiagnostics:{steps:[],unassigned:[]}};
++p1.fighter.aiControl.order=Order.create('hold',null,[4,4],{state:{assemblyKey:goal.key}});
++const originalOrder=p1.fighter.aiControl.order;
++Monitor.attach(scene);Events.beginTurn(p1,0);key('F9');
++assert.equal(Monitor.visible,true);assert.equal(Monitor.mode,'auto');assert.equal(Monitor.rows.size,2);assert.equal(Monitor.selected,p1);assert.equal(Monitor.renderer.player,p1);
++assert.match(Monitor.summary.textContent,/Arrived now: 1\/1 \| Strength 6 \/ 5/);assert.match(Monitor.summary.textContent,/Last check: ready 0 pending 6/);
++assert(Monitor.renderer.objects.some(o=>o.text?.startsWith('ASSEMBLY 6/5')));
++const first=Monitor.renderer.objects.slice();Monitor.refresh();assert.equal(Monitor.renderer.objects[0],first[0]);
++// Actual movement changes live readiness and redraws only this renderer.
++p1.fighter.mapX=6;clock=250;Monitor.tick(scene);assert(first.every(o=>!o.active));assert.match(Monitor.summary.textContent,/Arrived now: 0\/1/);
++Events.beginTurn(p2,1);assert.equal(Monitor.selected,p2);assert.equal(Monitor.renderer.player,p2);assert.match(Monitor.summary.textContent,/Legacy/);
++Events.beginTurn(human,2);assert.equal(Monitor.renderer.objects.length,0);assert.equal(Monitor.selected,p2);
++Monitor.rows.get(p1).name.click();assert.equal(Monitor.mode,'manual');assert.equal(Monitor.renderer.player,p1);Events.beginTurn(p2,1);assert.equal(Monitor.renderer.player,p1);
++key(']');assert.equal(Monitor.selected,p2);Monitor.rows.get(p2).eye.click();assert.equal(Monitor.mode,'off');assert.equal(Monitor.renderer.objects.length,0);
++Monitor.rows.get(p2).planner.value='graph';Monitor.rows.get(p2).planner.onchange();assert.equal(p2.aiControl.id,'graph');assert.equal(p1.aiControl.id,'graph');
++Monitor.limit.value='3';Monitor.limit.onchange();assert.equal(p2.aiControl.strategicPlanner.config.maxActiveGoals,3);assert.notEqual(graph.config.maxActiveGoals,3);
++Monitor.setMode('auto');Events.beginTurn(p1,0);Monitor.details.open=true;Monitor.refresh();assert.match(Monitor.detail.textContent,/Candidates:/);
++// F9 export works without changing F8 debugUnit or calculating a tactical plan.
++AITest.debugUnit=human.fighter;AITest.buildPlan=()=>{throw Error('F9 must not run tactical plan');};
++assert.equal(AITest.exportGameDiagnostics({player:p1,players:Monitor.eligible()}),true);assert.equal(saveCalls,1);assert.equal(download.selectedUnit,null);assert.equal(download.selectedPlayer,p1.name);assert.equal(download.strategyPlayers.length,2);assert.equal(download.graph.state.goals[0].key,goal.key);assert.equal(AITest.debugUnit,human.fighter);assert(!download.tactical);
++// F8 overlay retains independent renderer; F9 takes ownership of strategic display only.
++AITest.debugUnit=p1.fighter;AITest.setGuardOverlayMode('strategy:goals');assert.equal(Monitor.mode,'off');assert(AITest.strategyRenderer.objects.length>0);
++Monitor.setMode('auto');assert.equal(AITest.guardOverlayMode,'none');assert.equal(AITest.strategyRenderer.objects.length,0);assert(Monitor.renderer.objects.length>0);
++AITest.clearGuardOverlay();assert(Monitor.renderer.objects.length>0);
++// Restored state, no lastDecision; player death removes stale objects and selection.
++graph.lastDecision=null;Monitor.refresh(true);assert.match(Monitor.summary.textContent,/restored\/current assignments/);
++p1.wizard.died=true;Monitor.refresh(true);assert.equal(Monitor.rows.size,1);assert.equal(Monitor.renderer.objects.length,0);assert.equal(Monitor.selected,p2);
++key('F9');assert(!Monitor.visible);assert.equal(Monitor.renderer.objects.length,0);key('F9');assert(Monitor.visible);
++shutdown();assert.equal(Monitor.scene,null);assert(!Monitor.visible);assert.equal(Monitor.rows.size,0);assert.equal(Events.listeners.has('turn_started'),false);
++assert.equal(p1.fighter.aiControl.order,originalOrder);
++console.log('AI_STRATEGY_MONITOR_PASS: player selection, modes, planner switch, live assembly, F8 isolation, snapshot and shutdown');

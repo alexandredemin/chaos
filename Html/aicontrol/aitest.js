@@ -457,7 +457,9 @@ const AITest = {
             }
             const note=document.createElement('div');note.style.cssText='margin-top:8px;color:#bbb;font-size:12px';
             note.textContent='Per-player setting. Changes are used at the next strategic planning call; tactical execution and independent units are unchanged.';
-            strategy.appendChild(note);test.appendChild(strategy);
+            strategy.appendChild(note);
+            strategy.appendChild(this.button('Open Strategy Monitor (F9)',()=>AIStrategyMonitor.open()));
+            test.appendChild(strategy);
         }
         const overlayRow=document.createElement('div');overlayRow.style.marginTop='8px';overlayRow.append('AI overlay: ');
         const options=overlays[this.menuCategory]||overlays.orders;
@@ -616,6 +618,7 @@ const AITest = {
 	setGuardOverlayMode(mode)
 	{
 		this.guardOverlayMode=mode||'none';
+		if(this.guardOverlayMode==='strategy:goals'&&typeof AIStrategyMonitor!=='undefined'&&AIStrategyMonitor.visible)AIStrategyMonitor.setMode('off');
 		this.guardOverlaySignature=null;
 		if(this.guardOverlayMode==='none')this.clearGuardOverlay();
 		else this.refreshGuardOverlay(true);
@@ -623,8 +626,9 @@ const AITest = {
 		if(this.menu&&this.menu.style.display!=='none')this.renderMenu();
 	},
 
-	clearGuardOverlay()
+	clearGuardOverlay(clearStrategy=true)
 	{
+		if(clearStrategy)this.strategyRenderer?.clear();
 		for(const obj of this.guardOverlayObjects)
 		{
 			if(obj&&obj.active!==false&&typeof obj.destroy==='function')obj.destroy();
@@ -1009,7 +1013,7 @@ const AITest = {
     // Download a faithful game save plus the runtime AI information omitted
     // by Unit.serialize(): orders, goals and the tactical goal distance matrix.
     // Nothing is added to game save/load semantics or to Phaser classes.
-    exportGameDiagnostics()
+    exportGameDiagnostics(options=null)
     {
         try
         {
@@ -1032,9 +1036,16 @@ const AITest = {
             const data={
                 format:'chaos-ai-debug-v1',generatedAt:new Date().toISOString(),
                 gameSave:saved?JSON.parse(saved):null,
-                units:allUnits.map(orderInfo),selectedUnit:this.debugUnit?.id??null
+                units:allUnits.map(orderInfo),selectedUnit:options?null:this.debugUnit?.id??null
             };
-            const unit=this.debugUnit;
+            if(options)
+            {
+                data.selectedPlayer=options.player?.name??null;
+                data.strategyPlayers=(options.players||[]).map(p=>AIStrategyView.playerDiagnostics(p));
+                const selected=data.strategyPlayers.find(p=>p.player===data.selectedPlayer);
+                if(selected?.graph)data.graph=selected.graph;
+            }
+            const unit=options?null:this.debugUnit;
             if(unit&&!unit.died&&unit.player?.aiControl)
             {
                 try
@@ -1061,21 +1072,7 @@ const AITest = {
                 catch(error){data.strategyError=String(error);}
                 if(graph&&typeof GraphStrategicPlanner!=='undefined'&&graph instanceof GraphStrategicPlanner)
                 {
-                    data.graph={turn:graph.turn,activeKeys:[...(graph.activeKeys||[])],
-                        assignments:[...(graph.assignments||new Map())].map(([u,key])=>[u?.id,key]),
-                        goals:(graph.lastDecision?.goals||[]).map(g=>({key:g.key,type:g.type,
-                            status:g.status,required:g.required,value:g.value,zoneId:g.zoneId,
-                            x:g.x,y:g.y,readiness:g.readiness,goalScore:g.goalScore,
-                            assigned:g.assigned?.map(a=>({unitId:a.unit.id,strength:a.strength,travel:a.travel,
-                                travelFactor:a.travelFactor,switchFactor:a.switchFactor,quality:a.quality})),
-                            readyStrength:g.readyStrength,pendingStrength:g.pendingStrength,potentialStrength:g.potentialStrength,
-                            requiredAtReady:g.requiredAtReady,pendingMembers:g.pendingMembers,
-                            assemblyDeadline:g.assemblyDeadline,assemblyHardDeadline:g.assemblyHardDeadline,
-                            waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision,assembly:g.assembly,assemblySelection:g.assemblySelection})),
-                        score:graph.lastDecision?.score,reason:graph.lastDecision?.reason,
-                        candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required})),
-                        allocationDiagnostics:graph.lastDecision?.allocationDiagnostics,
-                        state:graph.exportState(),events:graph.goalEvents.slice()};
+                    data.graph=AIStrategyView.graphDiagnostics(graph);
                 }
                 try
                 {
@@ -1096,12 +1093,14 @@ const AITest = {
             a.href=url;a.download='chaos-ai-debug-'+Date.now()+'.json';
             document.body.appendChild(a);a.click();a.remove();
             setTimeout(()=>URL.revokeObjectURL(url),1000);
-            this.updateStatus('Exported game save + AI diagnostics',true);
+            if(!options)this.updateStatus('Exported game save + AI diagnostics',true);
+            return true;
         }
         catch(error)
         {
             console.error('AITest export failed',error);
-            this.updateStatus('Export failed: '+String(error),true);
+            if(!options)this.updateStatus('Export failed: '+String(error),true);
+            return false;
         }
     },
 
@@ -1156,13 +1155,13 @@ const AITest = {
         if(!d)return 'Graph S1 has not planned yet. Advance a strategic AI turn.';
         const available=d.available??0,guardCount=planner.ai.player.units.filter(u=>u&&!u.died&&
             u!==planner.ai.player.wizard&&!planner.assignments.has(u)&&
-            !AIOrder.is(planner.ai.getOrder(u),'intercept')).length;
-        const interceptors=planner.ai.player.units.filter(u=>u&&!u.died&&AIOrder.is(planner.ai.getOrder(u),'intercept'));
+            !AIOrder.is(AIStrategyView.order(u),'intercept')).length;
+        const interceptors=planner.ai.player.units.filter(u=>u&&!u.died&&AIOrder.is(AIStrategyView.order(u),'intercept'));
         const lines=['TURN '+d.turn+' score '+(d.score??0).toFixed(2)+' | '+(d.reason||'')+
             ' | available '+available+' | GUARD '+guardCount+' | interceptors '+interceptors.length];
         for(const g of d.goals||[])
         {
-            const live=planner.goalReport(g),ratio=Math.round(live.supplyRatio*100);
+            const live=AIStrategyView.report(planner,g),ratio=Math.round(live.supplyRatio*100);
             lines.push(g.type+' Z'+g.zoneId+' '+g.status+' value='+g.value.toFixed(1)+
                 ' strength='+live.effective.toFixed(1)+'/'+g.required.toFixed(1)+
                 (['ASSAULT','EXECUTING'].includes(g.phase||g.status)?' supply='+ratio+'%':' ready='+Math.round(g.readiness*100)+'%')+
@@ -1201,7 +1200,7 @@ const AITest = {
             lines.push('  '+g.type+' Z'+g.zoneId+' value='+g.value.toFixed(1)+' req='+g.required.toFixed(1));
         for(const u of interceptors)
         {
-            const enemy=AIOrder.target(planner.ai.getOrder(u)),key=planner.assignments.get(u);
+            const enemy=AIOrder.target(AIStrategyView.order(u)),key=planner.assignments.get(u);
             lines.push('INTERCEPT '+(u.config?.name||u.id)+' → '+(enemy?.config?.name||enemy?.id||'?')+
                 (key?' (assigned '+key+')':''));
         }
@@ -1214,77 +1213,14 @@ const AITest = {
         return lines.join('\n');
     },
 
-	// Diagnostic-only drawing. Graph S1 never modifies unit orders here.
-    refreshStrategyOverlay(force=false)
-    {
-        const ai=this.debugUnit?.player?.aiControl,scene=this.debugUnit?.scene;
-        const planner=ai?.getStrategicPlanner?.();
-        if(typeof GraphStrategicPlanner==='undefined'||!(planner instanceof GraphStrategicPlanner)||!scene?.add||!planner.lastGraph)
-        {this.clearGuardOverlay();this.guardOverlaySignature=null;return;}
-        const d=planner.lastDecision;
-        const liveUnits=ai.player.units.filter(u=>u&&!u.died);
-        // Movement, orders, intercepts, deaths and assignment changes invalidate
-        // the overlay. AITest.tick() already throttles redraws to ~250 ms; no
-        // instrumentation is needed in Unit, GameScene or the tactical executor.
-        const stamp=['strategy',planner.turn,d?.score,planner.activeKeys.join(','),this.debugUnit?.id,
-            ...liveUnits.map((u,i)=>{
-                const order=ai.getOrder(u),state=order?AIOrder.state(order):null;
-                const target=AIOrder.target(order);
-                return [i,u.mapX,u.mapY,AIOrder.type(order),AIOrder.reason(order),
-                    planner.assignments.get(u)||'',state?.graphGoalKey||'',target?.id||'',target?.died||false].join(':');
-            })].join('|');
-        if(!force&&stamp===this.guardOverlaySignature)return;
-        this.guardOverlaySignature=stamp;this.clearGuardOverlay();
-        const gfx=scene.add.graphics();this.guardOverlayObjects.push(gfx);
-        const W=map.tileWidth||16,H=map.tileHeight||16;
-        // Compact fixed assembly area: green filled squares for actual allowed
-        // cells, not a circle through walls or the enemy's objective room.
-        for(const goal of d?.goals||[])if(goal.assembly&&
-            ['ASSEMBLING','WAIT_REINFORCEMENTS'].includes(goal.phase||goal.status))
-        {
-            gfx.fillStyle(0x39b9ad,.17);
-            for(const k of goal.assembly.cells)
-            {
-                const x=k%map.width,y=Math.floor(k/map.width),p=map.tileToWorldXY(x,y);
-                gfx.fillRect(p.x,p.y,W,H);
-            }
-        }
-        const anchor=(x,y)=>{const p=map.tileToWorldXY(x,y);return {x:p.x+W/2,y:p.y+H/2};};
-        for(const g of d?.goals||[])
-        {
-            const live=planner.goalReport(g),a=anchor(g.x,g.y);
-            const color=g.type==='HOLD_ZONE'?0x64d89c:g.type==='CAPTURE_ZONE'?0xffc04a:0xff7070;
-            gfx.lineStyle(2,color,.95);gfx.strokeCircle(a.x,a.y,Math.max(5,W*.38));
-            const ratio=['ASSAULT','EXECUTING'].includes(g.phase||g.status)?live.supplyRatio:g.readiness;
-            const percentage=Math.round(ratio*100);
-            const name=(g.type==='HOLD_ZONE'?'H':g.type==='CAPTURE_ZONE'?'C':'A')+' Z'+g.zoneId+
-                ' '+(g.status==='EXECUTING'?'SUP ':'READY ')+percentage+'%';
-            const p=map.tileToWorldXY(g.x,g.y),label=scene.add.text(p.x,p.y-6,name,
-                {font:'6px monospace',color:'#ffffff',backgroundColor:'#222222',resolution:5});
-            label.setDepth(20004);this.guardOverlayObjects.push(label);
-            for(const unit of live.members)
-            {
-                const b=anchor(unit.mapX,unit.mapY),detached=live.detached.includes(unit);
-                gfx.lineStyle(1,color,detached?.25:.65);gfx.lineBetween(b.x,b.y,a.x,a.y);
-            }
-        }
-        for(const unit of liveUnits)
-        {
-            if(unit===ai.player.wizard)continue;
-            const order=ai.getOrder(unit),type=AIOrder.type(order),reason=AIOrder.reason(order);
-            const key=planner.assignments.get(unit),zone=key?.startsWith('zone:')?key.slice(5):null;
-            let labelText=type==='engage'?(reason==='intercept'?'INT':'ENG'):
-                type==='move_to'?'MOVE':type==='hold'?'HOLD':type==='guard'?'GUARD':(type||'IDLE').toUpperCase();
-            if(type==='engage'&&reason==='intercept')
-                labelText+='→'+(AIOrder.target(order)?.config?.name||'?');
-            else if(zone)labelText+=' Z'+zone;
-            else if(key?.startsWith('wizard:'))labelText+=' ATTACK';
-            const p=map.tileToWorldXY(unit.mapX,unit.mapY),label=scene.add.text(p.x,p.y-7,labelText,
-                {font:'6px monospace',color:reason==='intercept'?'#ff7777':'#ffffff',
-                    backgroundColor:'#161616',resolution:5});
-            label.setDepth(20005);this.guardOverlayObjects.push(label);
-        }
-    },
+	// F8 keeps its own drawing state; F9 uses a separate renderer instance.
+	refreshStrategyOverlay(force=false)
+	{
+		if(!this.strategyRenderer)this.strategyRenderer=new AIStrategyOverlay();
+		this.clearGuardOverlay(false);
+		const player=this.debugUnit?.player;
+		this.strategyRenderer.refresh(this.debugUnit?.died?null:player,this.debugUnit?.scene,force);
+	},
 
 	refreshGuardOverlay(force=false)
 	{

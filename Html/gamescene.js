@@ -105,6 +105,7 @@ var GameScene = new Phaser.Class({
 
         //this.debug = new DebugOverlay(this);
           
+        if(typeof AIStrategyMonitor !== 'undefined') AIStrategyMonitor.attach(this);
         startScene.scene.launch('UIScene');
     },
 
@@ -115,6 +116,7 @@ var GameScene = new Phaser.Class({
         let pointer = this.input.activePointer;
 
         if(typeof AITest !== 'undefined' && AITest.liveRefresh) AITest.tick();
+        if(typeof AIStrategyMonitor !== 'undefined') AIStrategyMonitor.tick(this);
         if(pointerBlocked===false && typeof AITest !== 'undefined' && (AITest.pickMode!=null||AITest.consumePointer) && AITest.handlePointer(this,pointer)) return;
 
         if(pointer.isDown && pointerBlocked===false)
