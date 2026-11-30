@@ -234,7 +234,7 @@ class AIHoldCoordinator
 	{
 		const pos=AIOrder.targetPos(order),s=AIOrder.state(order);
 		if(!pos)return null;
-        if(s.areaMode==='assembly'&&s.assemblyKey)return 'assembly:'+s.assemblyKey;
+        if(s.areaMode==='assembly'&&s.assemblyKey)return 'assembly:'+s.assemblyKey+':'+(s.areaVersion??'legacy');
         if(s.areaMode==='graphZone'&&Number.isInteger(s.zoneId))return 'graphZone:'+s.zoneId;
 		if(s.areaMode==='room'&&typeof ScenarioEvents!=='undefined')
 		{

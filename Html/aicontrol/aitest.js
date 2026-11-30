@@ -1071,7 +1071,7 @@ const AITest = {
                             readyStrength:g.readyStrength,pendingStrength:g.pendingStrength,potentialStrength:g.potentialStrength,
                             requiredAtReady:g.requiredAtReady,pendingMembers:g.pendingMembers,
                             assemblyDeadline:g.assemblyDeadline,assemblyHardDeadline:g.assemblyHardDeadline,
-                            waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision})),
+                            waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision,assembly:g.assembly,assemblySelection:g.assemblySelection})),
                         score:graph.lastDecision?.score,reason:graph.lastDecision?.reason,
                         candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required})),
                         allocationDiagnostics:graph.lastDecision?.allocationDiagnostics,
@@ -1172,6 +1172,13 @@ const AITest = {
                 (g.goalScore!=null?' score='+g.goalScore.toFixed(2):'')+
                 ' ['+live.members.map(u=>(u.config?.name||u.id)+
                     (live.detached.includes(u)?'(INT)':'')).join(',')+']');
+			if(g.assemblySelection)
+			{
+				const a=g.assemblySelection;
+				lines.push('  Assembly selection: '+a.reason+' | '+a.result+' | '+a.candidates.length+' candidates'+
+					(a.wizards.length?' | wizard distance >= '+a.minWizardDistance+' ('+a.wizards.map(w=>'#'+w.unitId+' '+w.x+','+w.y).join('; ')+')':''));
+				for(const p of a.approaches)lines.push('    entry '+p.entrance.join(',')+' cost='+(p.cost??'-')+' '+(p.reason||''));
+			}
             if(g.assemblyDecision)
             {
                 const a=g.assemblyDecision;

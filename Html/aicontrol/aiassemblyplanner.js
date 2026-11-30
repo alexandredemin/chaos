@@ -6,6 +6,30 @@ class AIAssemblyPlanner
     key(x,y){return y*map.width+x;}
     xy(k){return[k%map.width,Math.floor(k/map.width)];}
     inside(x,y){return x>=0&&y>=0&&x<map.width&&y<map.height;}
+	// Fixed strategic standoff, independent of the defender's planner and speed.
+	wizardPositions(goal,graph,previous=[])
+	{
+		const positions=[];
+		for(const player of players)
+		{
+			const wizard=player.wizard;
+			if(player===this.ai.player||!wizard||wizard.died)continue;
+			const target=goal.type==='ATTACK_WIZARD'&&wizard.id===(goal.target?.id??goal.targetId);
+			const known=this.ai.isUnitKnown(wizard);
+			const last=previous.find(p=>p.unitId===wizard.id);
+			// An unseen wizard cannot reveal a new position through the assembly planner.
+			if(!known&&!last)continue;
+			const x=known?wizard.mapX:last.x,y=known?wizard.mapY:last.y;
+			const zoneId=graph.cellZone?.[this.key(x,y)]||graph.areaZone?.[this.key(x,y)];
+			if(target||zoneId===goal.zoneId)positions.push({unitId:wizard.id,x,y,zoneId});
+		}
+		return positions;
+	}
+	safe(x,y,wizards)
+	{
+		return wizards.every(w=>Math.max(Math.abs(x-w.x),Math.abs(y-w.y))>=this.config.assemblyMinWizardDistance);
+	}
+	areaSafe(area,wizards){return area.cells.every(k=>this.safe(...this.xy(k),wizards));}
     passable(x,y,group=[],targetZone=0,graph=null)
     {
         if(!this.inside(x,y)||graph&&graph.areaZone?.[this.key(x,y)]===targetZone)return false;
@@ -16,9 +40,12 @@ class AIAssemblyPlanner
         const occupant=getUnitAtMap(x,y);
         return !occupant||occupant.died||occupant.player===this.ai.player;
     }
-    area(center,radius,group,targetZone,graph)
+    area(center,radius,group,targetZone,graph,wizards=[],diagnostic=null)
     {
-        const [cx,cy]=center;if(!this.passable(cx,cy,group,targetZone,graph))return null;
+        const [cx,cy]=center;
+        const reject=reason=>{if(diagnostic)diagnostic.reason=reason;return null;};
+        if(!this.safe(cx,cy,wizards))return reject('unsafe center');
+        if(!this.passable(cx,cy,group,targetZone,graph))return reject('blocked center');
         const queue=[[cx,cy,0]],seen=new Set([this.key(cx,cy)]),cells=[];
         for(let i=0;i<queue.length;i++)
         {
@@ -27,7 +54,7 @@ class AIAssemblyPlanner
             for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]])
             {
                 const nx=x+dx,ny=y+dy,k=this.key(nx,ny);
-                if(seen.has(k)||!this.passable(nx,ny,group,targetZone,graph))continue;
+                if(seen.has(k)||!this.safe(nx,ny,wizards)||!this.passable(nx,ny,group,targetZone,graph))continue;
                 seen.add(k);queue.push([nx,ny,d+1]);
             }
         }
@@ -47,7 +74,9 @@ class AIAssemblyPlanner
         }
         const required=group.length+Math.max(this.config.assemblyFreeCells,
             Math.ceil(group.length*this.config.assemblyFreeRatio));
-        if(cells.length<required||!spacious)return null;
+        if(diagnostic)Object.assign(diagnostic,{capacity:cells.length,required,spacious});
+        if(cells.length<required)return reject('insufficient capacity');
+        if(!spacious)return reject('no open square');
         return {center:[cx,cy],radius,cells,capacity:cells.length,required};
     }
     // Physical strategic route ignoring temporary friendly-unit occupancy. All
@@ -59,7 +88,7 @@ class AIAssemblyPlanner
             occupantAt:()=>null
         });
     }
-    approach(group,goal,graph)
+    approach(group,goal,graph,diagnostics=null)
     {
         const edges=graph.connections.filter(e=>e.from===goal.zoneId||e.to===goal.zoneId);
         const approaches=[];
@@ -73,13 +102,18 @@ class AIAssemblyPlanner
             if(!entrancePos||!outsidePos)continue;
             // The approach gate must itself be reachable. Reaching the outer
             // tile alone is not sufficient when a locked wall blocks the entry.
-            if(group.some(u=>!this.path(u,entrancePos)))continue;
+            const info={entrance:entrancePos,outside:outsidePos,previousZone:fromTarget?edge.to:edge.from};
+            if(diagnostics)diagnostics.push(info);
+            if(group.some(u=>!this.path(u,entrancePos))){info.reason='entrance unreachable';continue;}
             const paths=group.map(u=>this.path(u,outsidePos));
-            if(paths.some(p=>!p))continue;
+            if(paths.some(p=>!p)){info.reason='outside unreachable';continue;}
+            info.cost=paths.reduce((a,p)=>a+p.cost,0);
+            info.paths=paths.map((p,i)=>({unitId:group[i].id,cost:p.cost,cells:p.cells.length}));
             approaches.push({entrance:entrancePos,outside:outsidePos,previousZone:fromTarget?edge.to:edge.from,
-                paths,cost:paths.reduce((a,p)=>a+p.cost,0)});
+                paths,cost:info.cost,info});
         }
         approaches.sort((a,b)=>a.cost-b.cost);
+        approaches.forEach((a,i)=>{a.info.rank=i+1;});
         return approaches;
     }
     // Weighted ETA to ANY usable cell of the assembly mask. A single reverse
@@ -101,18 +135,33 @@ class AIAssemblyPlanner
         return Math.ceil(cost/Math.max(1,unit.config?.features?.move||1));
     }
     reachable(group,area){return group.every(u=>Number.isFinite(this.eta(u,area)));}
-    select(group,goal,graph,turn)
+    select(group,goal,graph,turn,wizards=this.wizardPositions(goal,graph))
     {
-        const approaches=this.approach(group,goal,graph);
+        const selection={turn,minWizardDistance:this.config.assemblyMinWizardDistance,wizards,
+            approaches:[],candidates:[],result:null};
+        const approaches=this.approach(group,goal,graph,selection.approaches);
+        const test=(center,entry,mode,route)=>{
+            const diagnostic={center,entrance:entry.entrance,mode};selection.candidates.push(diagnostic);
+            const area=this.area(center,this.config.assemblyRadius,group,goal.zoneId,graph,wizards,diagnostic);
+            if(!area)return null;
+            const etas=group.map(u=>({unitId:u.id,eta:this.eta(u,area)}));
+            diagnostic.etas=etas.map(e=>({...e,eta:Number.isFinite(e.eta)?e.eta:null}));
+            if(etas.some(e=>!Number.isFinite(e.eta))){diagnostic.reason='unreachable assembly';return null;}
+            diagnostic.reason='selected';selection.result='selected';
+            return {...area,approachEntrance:entry.entrance,route,selectedTurn:turn,safetyWizards:wizards,selection};
+        };
         if(!approaches.length)
         {
             // A one-zone map (or an army already inside the objective room)
             // needs no entrance: attack directly if a geometric path exists.
             const target=[goal.x,goal.y];
-            return {unreachable:!group.every(u=>this.path(u,target))};
+            const unreachable=!group.length||!group.every(u=>this.path(u,target));
+            selection.result=unreachable?'objective unreachable':'no approach; direct ready check';
+            return {unreachable,area:null,selection};
         }
         for(const entry of approaches)
         {
+            entry.info.considered=true;
             // Prefer the previous (adjacent) topology zone, close to the gate.
             const previousZone=entry.previousZone;
             const candidates=[];
@@ -128,23 +177,21 @@ class AIAssemblyPlanner
             candidates.sort((a,b)=>a.d-b.d);
             for(const {x,y} of candidates)
             {
-                const area=this.area([x,y],this.config.assemblyRadius,group,goal.zoneId,graph);
-                if(area&&this.reachable(group,area))return {...area,approachEntrance:entry.entrance,
-                    route:entry.paths[0]?.cells||[],selectedTurn:turn};
+                const area=test([x,y],entry,'adjacent zone',entry.paths[0]?.cells||[]);
+                if(area)return area;
             }
             // Search backward from the attack entrance along the available
             // actual routes. No fixed stop distance, narrow corridors rejected.
             const route=entry.paths.reduce((a,p)=>p.cells.length>a.length?p.cells:a,[]);
             const stops=[...route].reverse();
-            const start=Math.min(this.config.assemblyDistance,Math.max(0,stops.length-1));
-            for(let i=start;i<stops.length;i++)
+            for(let i=0;i<stops.length;i++)
             {
                 const center=stops[i];
-                const area=this.area(center,this.config.assemblyRadius,group,goal.zoneId,graph);
-                if(area&&this.reachable(group,area))return {...area,approachEntrance:entry.entrance,
-                    route,selectedTurn:turn};
+                const area=test(center,entry,'route',route);
+                if(area)return area;
             }
         }
-        return {unreachable:false,area:null};
+        selection.result='no suitable assembly; direct ready check';
+        return {unreachable:false,area:null,selection};
     }
 }

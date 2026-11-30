@@ -406,7 +406,7 @@ class GraphStrategicPlanner
             assignedStrength:old.assignedStrength,requiredStrength:old.requiredStrength,
             readyStrength:old.readyStrength,pendingStrength:old.pendingStrength,potentialStrength:old.potentialStrength,
             requiredAtReady:old.requiredAtReady,pendingMembers:old.pendingMembers,
-            assemblyDecision:old.assemblyDecision});
+            assemblyDecision:old.assemblyDecision,assemblySelection:old.assemblySelection});
         if(this.goalEvents.length>20)this.goalEvents.shift();
     }
 
@@ -647,29 +647,37 @@ class GraphStrategicPlanner
         if(state.finished)return;
         if(state.phase==='PREPARING')return;
         if(this.success(state,graph)){this.endOperation(state,'COMPLETED','objective achieved');return;}
-        if(state.type==='ATTACK_WIZARD')
-        {
-            const wizard=players[state.targetPlayerIndex]?.wizard;
-            if(!wizard||wizard.died){this.endOperation(state,'COMPLETED','enemy wizard defeated');return;}
-            const nextZone=this.zoneAt(graph,wizard.mapX,wizard.mapY);
-            if(nextZone!==state.zoneId&&state.phase!=='ASSAULT')
-            {
-                // Relocation changes the approach. Keep the frozen group and
-                // one-time reinforcement flag, but recompute the staging area.
-                const members=this.operationMembers(state),goal={zoneId:nextZone,
-                    x:wizard.mapX,y:wizard.mapY,type:state.type,key:state.key};
-                state.zoneId=nextZone;
-                const selected=this.assemblyPlanner.select(members,goal,graph,this.turn);
-                if(selected.unreachable){this.endOperation(state,'ABORTED','target relocated out of reach');return;}
-                state.assembly=selected.area===null?null:selected;
-                state.optionalWaitDeadline=null;
-                if(!state.assembly)state.phase='READY_CHECK';
-                state.status=state.phase;
-                this.readyCheck(state,graph,reserved,state.reinforcementWaitUsed);
-                return;
-            }
-            if(state.phase==='ASSAULT')state.zoneId=nextZone;
-        }
+		let nextZone=state.zoneId,target=null;
+		if(state.type==='ATTACK_WIZARD')
+		{
+			target=players[state.targetPlayerIndex]?.wizard;
+			if(!target||target.died){this.endOperation(state,'COMPLETED','enemy wizard defeated');return;}
+			nextZone=this.zoneAt(graph,target.mapX,target.mapY);
+			if(state.phase==='ASSAULT')state.zoneId=nextZone;
+		}
+		if(['ASSEMBLING','WAIT_REINFORCEMENTS'].includes(state.phase))
+		{
+			const zone=this.zone(nextZone,graph),goal={zoneId:nextZone,type:state.type,key:state.key,target,
+				targetId:state.targetId,x:target?.mapX??zone?.x,y:target?.mapY??zone?.y};
+			const wizards=this.assemblyPlanner.wizardPositions(goal,graph,state.assembly?.safetyWizards||[]);
+			const relocated=nextZone!==state.zoneId;
+			const unsafe=state.assembly&&!this.assemblyPlanner.areaSafe(state.assembly,wizards);
+			if(relocated||unsafe)
+			{
+				// Preserve the frozen roster, absolute deadlines and one-time WAIT.
+				const members=this.operationMembers(state);
+				state.zoneId=nextZone;
+				const selected=this.assemblyPlanner.select(members,goal,graph,this.turn,wizards);
+				this.setAssemblySelection(state,selected,relocated?'target changed zone':'wizard too close');
+				if(selected.unreachable){this.endOperation(state,'ABORTED','assembly relocation out of reach');return;}
+				state.optionalWaitDeadline=null;
+				if(!state.assembly)state.phase='READY_CHECK';
+				state.status=state.phase;
+				this.readyCheck(state,graph,reserved,state.reinforcementWaitUsed);
+				return;
+			}
+			if(state.assembly)state.assembly.safetyWizards=wizards;
+		}
         const remaining=this.members(state.initialGroup);
         if(!remaining.length&&!(state.phase==='WAIT_REINFORCEMENTS'&&this.members(state.reinforcementMembers).length)){this.endOperation(state,'ABORTED','initial assault group eliminated');return;}
         if(state.phase==='ASSEMBLING'||state.phase==='WAIT_REINFORCEMENTS')
@@ -683,6 +691,12 @@ class GraphStrategicPlanner
                 this.endOperation(state,'ABORTED','critical losses against stronger defenders');
         }
     }
+	setAssemblySelection(state,result,reason)
+	{
+		const {selection,...area}=result;
+		state.assemblySelection=selection?{...selection,reason}:null;
+		state.assembly=result.area===null||result.unreachable?null:area;
+	}
     startOperation(state,g,graph,reserved)
     {
         const members=g.assigned.map(a=>a.unit).filter(u=>u&&!u.died),strength=members.reduce((n,u)=>n+this.strength(u),0);
@@ -698,8 +712,8 @@ class GraphStrategicPlanner
         state.targetId=g.target?.id??null;state.zoneId=g.zoneId;
         state.phase='ASSEMBLING';state.status=state.phase;
         const result=this.assemblyPlanner.select(members,g,graph,this.turn);
+        this.setAssemblySelection(state,result,'initial assembly');
         if(result.unreachable){this.endOperation(state,'ABORTED','no path to objective');return;}
-        state.assembly=result.area===null?null:result;
         if(!state.assembly){this.readyCheck(state,graph,reserved);return;}
         state.assemblyStartTurn=this.turn;
         // All members may already be inside the chosen compact area.
@@ -877,7 +891,7 @@ class GraphStrategicPlanner
                 for(const {unit} of g.assigned)next.set(unit,g.key);
                 for(const {unit} of g.assigned)if(!reserved.has(unit))this.applyOrder(unit,g,graph);
             }
-            goals.push({...g,phase:state.phase,status:state.phase,assembly:state.assembly,
+            goals.push({...g,phase:state.phase,status:state.phase,assembly:state.assembly,assemblySelection:state.assemblySelection,
                 readyStrength:state.readyStrength,requiredAtReady:state.requiredAtReady,
                 pendingStrength:state.pendingStrength,potentialStrength:state.potentialStrength,pendingMembers:state.pendingMembers,
                 assemblyDeadline:state.assemblyDeadline,assemblyHardDeadline:state.assemblyHardDeadline,

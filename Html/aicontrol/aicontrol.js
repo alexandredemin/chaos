@@ -1704,7 +1704,8 @@ class AIControl
             (type!=='move_to'||AIOrder.moveRadius(old)===AIOrder.moveRadius(order)&&AIOrder.state(old)?.assemblyKey===AIOrder.state(order)?.assemblyKey&&
                 AIOrder.state(old)?.areaVersion===AIOrder.state(order)?.areaVersion)&&
             (type!=='hold'||(AIOrder.state(old).areaMode===AIOrder.state(order).areaMode&&AIOrder.state(old).radius===AIOrder.state(order).radius&&AIOrder.state(old).zoneId===AIOrder.state(order).zoneId&&
-                AIOrder.state(old).assemblyKey===AIOrder.state(order).assemblyKey));
+                AIOrder.state(old).assemblyKey===AIOrder.state(order).assemblyKey&&
+                (!AIOrder.state(order).assemblyKey||AIOrder.state(old).areaVersion===AIOrder.state(order).areaVersion)));
         if(!same)
         {
             ai.macroMove=null;
