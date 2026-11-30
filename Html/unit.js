@@ -539,6 +539,7 @@ class Unit extends BaseUnit
                 if(enemyUnit.features.health <= 0) killed = true;
             }
         }
+        if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this,enemyUnit,'attack',damaged,killed);
         if(gameSettings.showEnemyMoves == true || this.player.control === PlayerControl.human)
         {
             let config = {hit: true, damaged: false, killed: false};
@@ -630,11 +631,13 @@ class Unit extends BaseUnit
     addState(state)
     {
         this.states.push(state);
+        if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','state_added',()=>({unitId:this.id,state:state.name}));
     }
 
     removeState(state)
     {
         this.states.splice(this.states.indexOf(state),1);
+        if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','state_removed',()=>({unitId:this.id,state:state.name}));
     }
 
     hasState(stateName)
@@ -688,6 +691,7 @@ class Unit extends BaseUnit
         const abilityDef = abilities[abilityType];
         if(abilityDef == null || abilityDef.ability == null) return false;
 
+        if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','ability_started',()=>({unitId:this.id,ability:abilityType,pos:[this.mapX,this.mapY]}));
         this.processedAbility = abilityDef.ability;
         this.processedAbility.start(this);
         this.processedAbility.next();
@@ -697,6 +701,7 @@ class Unit extends BaseUnit
 
     endAbility()
     {
+        if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','ability_ended',()=>({unitId:this.id,ability:this.processedAbility?.constructor?.name,pos:[this.mapX,this.mapY],ap:this.features.abilityPoints}));
         this.processedAbility = null;
         if(this.player.control === PlayerControl.human)
         {

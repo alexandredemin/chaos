@@ -347,6 +347,7 @@ class FireEntity extends Entity
         unit.features.health--;
         let killed = false;
         if(unit.features.health <= 0) killed = true;
+        if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this,unit,'fire_step',true,killed);
         let resultState = {hit: false, damaged: true, killed: false};
         if(killed) resultState.killed = true;
         return resultState;
@@ -361,6 +362,7 @@ class FireEntity extends Entity
             unit.features.health--;
             let killed = false;
             if(unit.features.health <= 0) killed = true;
+            if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this,unit,'fire_entity',true,killed);
             if(gameSettings.showEnemyMoves == true)
             {
                 let config = {hit: false, damaged: true, killed: false};

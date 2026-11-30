@@ -185,6 +185,7 @@ class InfectedState extends UnitState
                 let killed = false;
                 this.unit.features.health--;
                 if(this.unit.features.health <= 0) killed = true;
+                if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(null,this.unit,'infection',true,killed);
                 if(gameSettings.showEnemyMoves == true || this.unit.player.control === PlayerControl.human)
                 {
                     let config = {hit: false, damaged: true, killed: false};

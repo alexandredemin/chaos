@@ -282,6 +282,7 @@ function createIndependentUnit(scene, configName, mapX, mapY, independentAI=null
 	});
 	player.addUnit(unit);
 	units.push(unit);
+	if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','unit_spawned',()=>({unit:AITraceRecorder.unit(unit)}));
     if(playerUsesFogOfWar(player))
     {
         computeFOV(player, mapX, mapY, 20);

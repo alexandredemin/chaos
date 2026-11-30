@@ -196,6 +196,7 @@ class ConjureAbility extends UnitAbility
             this.unit.features.mana = this.unit.features.mana - this.spell.cost;
             if(this.unit.abilities.conjure.config.spells[this.spell.id] > 0) this.unit.abilities.conjure.config.spells[this.spell.id]--;
         }
+        if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','spell_result',()=>({unitId:this.unit.id,spell:this.spell?.id,result:res===true,mana:this.unit.features.mana}));
         if(this.unit.player.control === PlayerControl.computer)
         {
             this.unit.player.aiControl.onCastSpell(this.unit,res);
@@ -332,6 +333,7 @@ class FireAbility extends UnitAbility
                 this.target.features.health--;
                 if(this.target.features.health <= 0) killed = true;
             }
+            if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this.unit,this.target,'fire',damaged,killed);
             if(gameSettings.showEnemyMoves == true || this.unit.player.control === PlayerControl.human)
             {
                 let config = {hit: true, damaged: false, killed: false};
@@ -474,6 +476,7 @@ class GasAbility  extends UnitAbility
                 target.features.health--;
                 if(target.features.health <= 0) killed = true;
             }
+            if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this.unit,target,'gas',damaged,killed);
             if(gameSettings.showEnemyMoves == true || this.unit.player.control === PlayerControl.human)
             {
                 let config = {hit: true, damaged: false, killed: false};
@@ -565,6 +568,7 @@ class WebAbility extends UnitAbility
         web.setPositionFromMap(this.unit.mapX, this.unit.mapY);
         web.start();
         entities.push(web);
+        if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','web_created',()=>({unitId:this.unit.id,pos:[web.mapX,web.mapY]}));
         this.stop(this.unit);
         return true;
     }
@@ -654,6 +658,7 @@ class JumpAbility extends UnitAbility
                 this.target.features.health--;
                 if(this.target.features.health <= 0) killed = true;
             }
+            if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this.unit,this.target,'jump',damaged,killed);
             if(gameSettings.showEnemyMoves == true || this.unit.player.control === PlayerControl.human)
             {
                 let config = {hit: true, damaged: false, killed: false};

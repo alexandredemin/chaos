@@ -13,7 +13,7 @@ class Element
 }
 const document={body:new Element('body'),listeners:{},activeElement:null,createElement:t=>new Element(t),addEventListener(k,v){(this.listeners[k]??=[]).push(v);}};
 const key=k=>{for(const handler of document.listeners.keydown)handler({key:k,target:document.body,preventDefault(){}});};
-let clock=0,download=null,saveCalls=0,shutdown=null;
+let clock=0,download=null,saveCalls=0,shutdown=null,checkpoints=0;
 class FakeBlob{constructor(parts){this.parts=parts;}}
 const map={width:30,height:30,tileWidth:16,tileHeight:16,tileToWorldXY(x,y){return {x:x*16,y:y*16};}};
 const scene={events:{once(type,fn){assert.equal(type,'shutdown');shutdown=fn;}},add:{}};
@@ -22,12 +22,13 @@ function graphic(text){const g={scene,active:true,text,destroy(){this.active=fal
 scene.add.graphics=()=>graphic();scene.add.text=(x,y,t)=>graphic(t);
 const players=[],units=[],PlayerControl={human:'human',computer:'computer'};
 const context=vm.createContext({console,document,players,units,map,PlayerControl,performance:{now:()=>clock},
-	Blob:FakeBlob,URL:{createObjectURL(blob){download=JSON.parse(blob.parts[0]);return 'blob:test';},revokeObjectURL(){}},
+	Blob:FakeBlob,URL:{createObjectURL(blob){download=JSON.parse(blob.parts.join(''));return 'blob:test';},revokeObjectURL(){}},
+	TextEncoder,confirm:()=>true,buildGameSave(trace){assert.equal(trace,true);checkpoints++;return {testSave:true};},
 	setTimeout:()=>{},localStorage:{getItem(){return '{"testSave":true}';}},saveGame(){saveCalls++;},
 	AICombatValue:{unitValue:u=>u.strength},AIAssemblyPlanner:class {constructor(){} }});
 function load(file){vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),context,{filename:file});}
-for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js'])load(f);
-const get=s=>vm.runInContext(s,context),Monitor=get('AIStrategyMonitor'),AITest=get('AITest'),Order=get('AIOrder'),Events=get('ScenarioEvents'),Registry=get('AIStrategicPlannerRegistry');
+for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aitracerecorder.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js','aicontrol/aicontrol.js','aicontrol/aimessages.js'])load(f);
+const get=s=>vm.runInContext(s,context),Monitor=get('AIStrategyMonitor'),AITest=get('AITest'),Order=get('AIOrder'),Events=get('ScenarioEvents'),Registry=get('AIStrategicPlannerRegistry'),Trace=get('AITraceRecorder'),AIControl=get('AIControl');
 Registry.register('legacy',ai=>({ai,plan(){throw Error('monitor must never run plan');}}));
 function makePlayer(name,control,planner='legacy',independent=false)
 {
@@ -69,7 +70,55 @@ AITest.clearGuardOverlay();assert(Monitor.renderer.objects.length>0);
 // Restored state, no lastDecision; player death removes stale objects and selection.
 graph.lastDecision=null;Monitor.refresh(true);assert.match(Monitor.summary.textContent,/restored\/current assignments/);
 p1.wizard.died=true;Monitor.refresh(true);assert.equal(Monitor.rows.size,1);assert.equal(Monitor.renderer.objects.length,0);assert.equal(Monitor.selected,p2);
-key('F9');assert(!Monitor.visible);assert.equal(Monitor.renderer.objects.length,0);key('F9');assert(Monitor.visible);
-shutdown();assert.equal(Monitor.scene,null);assert(!Monitor.visible);assert.equal(Monitor.rows.size,0);assert.equal(Events.listeners.has('turn_started'),false);
+// F9 only hides the DOM. Auto follow, live redraw and manual hotkeys work while hidden.
+Events.beginTurn(p2,1);const hiddenOverlay=Monitor.renderer.objects.slice();assert(hiddenOverlay.length);
+key('F9');assert(!Monitor.visible);assert.equal(Monitor.renderer.objects[0],hiddenOverlay[0]);
+p2.fighter.mapX++;clock+=250;Monitor.tick(scene);assert(hiddenOverlay.every(o=>!o.active));
+Events.beginTurn(human,2);assert.equal(Monitor.renderer.objects.length,0);
+Events.beginTurn(p2,1);assert.equal(Monitor.renderer.player,p2);
+key(']');assert.equal(Monitor.mode,'manual');Events.beginTurn(human,2);assert.equal(Monitor.renderer.player,p2);
+AITest.setGuardOverlayMode('strategy:goals');assert.equal(Monitor.mode,'off');assert.equal(Monitor.renderer.objects.length,0);
+key('F9');assert(Monitor.visible);Monitor.setMode('auto');Events.beginTurn(p2,1);
+// Recorder is off by default; no checkpoint, listener or data producer runs.
+assert(!Trace.active());assert.equal(checkpoints,0);assert(!Events.listeners.has('*'));
+Trace.record('strategy','never',()=>{throw Error('disabled producer must not run');});assert.equal(Trace.records.length,0);
+// Real UI checkbox starts recording only its own channel.
+Monitor.traceChecks.strategy.checked=true;Monitor.traceChecks.strategy.onchange();assert(Trace.enabled('strategy'));assert(!Trace.enabled('events'));assert.equal(checkpoints,1);
+const beforeEvents=Trace.records.length;Events.emit('unit_died',{unit:human.fighter});assert.equal(Trace.records.length,beforeEvents);
+const ai=p2.aiControl,pl=ai.strategicPlanner;ai.getStrategicPlanner=()=>pl;ai.isInvisibleUnit=u=>!!u.features.invisible;ai.detectedInvisibleUnits=new Map();
+ai.isUnitKnown=()=>{throw Error('trace may not call mutating visibility method');};
+pl.plan=mid=>{assert.equal(mid,false);pl.turn++;pl.lastDecision={turn:pl.turn,goals:[],candidates:[],score:0,reserved:[]};return 'planned';};
+assert.equal(AIControl.prototype.planning.call(ai,false),'planned');
+let entries=()=>Trace.records.map(JSON.parse);
+let start=entries().find(e=>e.type==='strategy_start'),end=entries().find(e=>e.type==='strategy_decision');assert(start&&end);assert.equal(end.data.planningId,start.seq);assert.equal(end.data.graph.turn,pl.turn);
+assert.equal(start.data.units[0].pos[0],p2.wizard.mapX);p2.wizard.mapX++;assert.equal(entries().find(e=>e.seq===start.seq).data.units[0].pos[0],start.data.units[0].pos[0]);
+// Actual stepUnit / executeTacticalAction hooks, including rejected dispatch, no-plan hold and traffic.
+Monitor.traceChecks.tactics.checked=true;Monitor.traceChecks.tactics.onchange();
+const originalPlan={actions:[{type:'move',to:[8,8],label:'MOVE',cost:2}],score:1,best:{x:8,y:8,move:0,ap:1,actionScore:0}};
+context.fakeResult=originalPlan;get('class TestTurnPlanner {plan(){return fakeResult;}};globalThis.AITurnPlanner=TestTurnPlanner');
+Object.assign(ai,{ensureUnitAIControl:u=>u.aiControl,getAITestOverride:()=>null,getMainGoal:()=>[8,8],getTacticalProfile:()=> 'balanced',passStage:1,pass(){},
+ executeTacticalAction:AIControl.prototype.executeTacticalAction,startMacroMove:()=>false});
+AIControl.prototype.stepUnit.call(ai,p2.fighter);let decision=entries().find(e=>e.type==='tactical_decision');assert(decision);assert.equal(decision.data.selected.type,'move');
+const dispatch=entries().filter(e=>e.type==='action_dispatch');assert.equal(dispatch.length,2);assert(dispatch.every(e=>e.data.decisionId===decision.seq));assert.equal(dispatch[1].data.status,'rejected');
+context.fakeResult={actions:[],score:0,best:{x:4,y:4}};AIControl.prototype.stepUnit.call(ai,p2.fighter);assert(entries().some(e=>e.type==='tactical_decision'&&e.data.reason==='no progressing tactical action'));
+get('AIMessageBus').send(p2.fighter,p2.wizard,'yield_request',{priority:10});assert(entries().some(e=>e.type==='traffic_message'));
+// Event recording continues with F9 hidden, across human and computer turns.
+Monitor.traceChecks.events.checked=true;Monitor.traceChecks.events.onchange();key('F9');assert(!Monitor.visible);
+Events.beginTurn(human,2);Events.emitUnitPositionChange(human.fighter,4,4,5,4);Trace.combat(p2.fighter,human.fighter,'attack',true,false);
+assert(entries().some(e=>e.type==='game_event'&&e.data.event==='unit_enter_cell'&&e.data.unitId===human.fighter.id));assert(entries().some(e=>e.type==='combat_result'));
+Events.roundIndex=5;Events.endRound();assert.equal(checkpoints,2);
+key('F9');Monitor.refresh();assert.match(Monitor.traceStatus.textContent,/Recording/);
+for(const kind of Object.keys(Trace.flags))Trace.set(kind,false);assert(!Trace.active());assert(!Events.listeners.has('*'));
+const paused=Trace.records.length;Trace.record('tactics','never',()=>{throw Error('off');});Events.endRound();assert.equal(Trace.records.length,paused);assert.equal(checkpoints,2);
+assert(Trace.export());assert.equal(download.format,'chaos-ai-trace-v1');assert.equal(download.records.length,paused);assert.equal(checkpoints,2,'paused export never captures new snapshot');
+assert(download.records.every((e,i)=>e.seq===i+1));
+// Resume has a fresh checkpoint, cap stops all recording and preserves previous records.
+Trace.set('events',true);assert.equal(checkpoints,3);const count=Trace.records.length;Trace.limitBytes=Trace.bytes+10;
+Events.emit('unit_died',{unit:human.fighter});assert.equal(Trace.stopReason,'size limit reached');assert.equal(Trace.records.length,count);assert(!Trace.active());assert(!Events.listeners.has('*'));
+Trace.set('events',true);assert(!Trace.active());Trace.limitBytes=32*1024*1024;
+// Keep old game until explicitly cleared, do not mix histories.
+Trace.attach({});assert(Trace.previousGame);assert.equal(Trace.records.length,count);Trace.set('strategy',true);assert(!Trace.active());Trace.reset();assert.equal(Trace.records.length,0);Trace.set('events',true);assert(Trace.enabled('events'));
+
+shutdown();assert.equal(Monitor.scene,null);assert(!Monitor.visible);assert.equal(Monitor.rows.size,0);assert.equal(Events.listeners.has('turn_started'),false);assert(!Trace.active());assert(!Events.listeners.has('*'));
 assert.equal(p1.fighter.aiControl.order,originalOrder);
-console.log('AI_STRATEGY_MONITOR_PASS: player selection, modes, planner switch, live assembly, F8 isolation, snapshot and shutdown');
+console.log('AI_STRATEGY_MONITOR_AND_TRACE_PASS: hidden overlay, opt-in, real planning/dispatch hooks, events, pause/export, cap and shutdown');

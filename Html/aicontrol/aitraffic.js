@@ -292,6 +292,7 @@ class AITrafficController
 		if(pending == null) return false;
 
 		const success = unit.mapX === pending.toX && unit.mapY === pending.toY;
+		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics'))AITraceRecorder.record('tactics','traffic_step_result',()=>({unitId:unit.id,from:[pending.fromX,pending.fromY],to:[pending.toX,pending.toY],success}));
 		state.pendingStep = null;
 		if(success)
 		{

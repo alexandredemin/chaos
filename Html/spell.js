@@ -201,6 +201,7 @@ class SummonSpell extends Spell
                 unit.setPositionFromMap(this.placeX, this.placeY);
                 this.wizard.player.addUnit(unit);
                 units.push(unit);
+                if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','unit_summoned',()=>({wizardId:this.wizard.id,unit:AITraceRecorder.unit(unit)}));
                 unit.updateVisability();
                 unit.beforeEntityStepIn(this.placeX, this.placeY);
                 if(gameSettings.showEnemyMoves == true || this.wizard.player.control === PlayerControl.human)
@@ -514,6 +515,7 @@ class AtackSpell extends Spell
                 this.target.features.health--;
                 if(this.target.features.health <= 0) killed = true;
             }
+            if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this.wizard,this.target,this.spellConfig.id,damaged,killed);
             if(gameSettings.showEnemyMoves == true || this.wizard.player.control === PlayerControl.human)
             {
                 let config = {hit: true, damaged: false, killed: false};
@@ -627,6 +629,7 @@ class AtackPlaceSpell extends Spell
                 target.features.health--;
                 if(target.features.health <= 0) killed = true;
             }
+            if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this.wizard,target,this.spellConfig.id,damaged,killed);
             if(gameSettings.showEnemyMoves == true || this.wizard.player.control === PlayerControl.human)
             {
                 let config = {hit: true, damaged: false, killed: false};

@@ -141,6 +141,9 @@ class AILegacyStrategicPlanner
                             console.log("- " + victims[i].name + " dist: " + meanDist);
                         }
                     }
+                    if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.record('strategy','legacy_attack_candidates',()=>({player:AITraceRecorder.player(ai.player),sumStrength,
+                        chosen:AITraceRecorder.player(targetVictim),victims:victims.map((p,i)=>({player:AITraceRecorder.player(p),closeStrength:p.Info.closeStr,
+                            capableUnits:capableUnits[i],meanDistance:capableUnits[i]>0?distToVictim[i]/capableUnits[i]:null}))}));
                     if(targetVictim){
                         for(const unit of freeunits) ai.setEngageOrder(unit,targetVictim.wizard,{reason:'attack'});
                     }

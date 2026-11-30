@@ -1040,6 +1040,7 @@ class GraphStrategicPlanner
             }
         }
         if(expired.size){candidates=candidates.filter(g=>!expired.has(g.key));choose();}
+        if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.portfolios(this,plans,chosen,previous,expired);
         const trial=this.evaluatePortfolio(chosen.trialGoals,available,maps,true);
         let committed;
         this.commitAllocation=chosen.assignments;

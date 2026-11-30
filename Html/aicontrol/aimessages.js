@@ -17,6 +17,7 @@ class AIMessageBus
 		};
 
 		target.aiMessages.push(message);
+		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics'))AITraceRecorder.record('tactics','traffic_message',()=>({id:message.id,type,from:sender?.id,to:target.id,priority:message.data.priority,reason:message.data.reason}));
 		return message;
 	}
 

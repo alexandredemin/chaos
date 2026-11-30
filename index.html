@@ -54,6 +54,7 @@
     <script type="text/javascript" src="Html/aicontrol/aitopologyruntime.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aiassemblyplanner.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aigraphstrategicplanner.js"></script>
+    <script type="text/javascript" src="Html/aicontrol/aitracerecorder.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aistrategymonitor.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aitest.js"></script>
     <script type="text/javascript" src="Html/aicontrol/behaviors.js"></script>
@@ -791,6 +792,7 @@
             }
         }
         if (isWinner) {
+            if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.active())AITraceRecorder.finish(players[playerInd]);
             pointerBlocked = true;
             let scrollMsg = new ScrollMsg(uiScene, players[playerInd].name + ' won!', null);
             scrollMsg.show();
@@ -927,10 +929,11 @@
         scrollMsg.show();
     }
 
-    function saveGame() {
+    // Trace checkpoints share the save schema without writing localStorage.
+    function buildGameSave(trace=false) {
         let savedMap = null;
 
-        if (gameSettings.selectedMap === "random") {
+        if (trace || gameSettings.selectedMap === "random") {
             savedMap = {
                 width: map.width,
                 height: map.height,
@@ -956,7 +959,7 @@
                 independentFactionId: p.independentFactionId || null,
                 strategicPlanner: p.aiControl?.getStrategicPlannerName?.()||'legacy',
                 graphS1: p.aiControl?.getStrategicPlannerName?.()==='graph'
-                    ?p.aiControl.getStrategicPlanner().exportState():null,
+                    ?(trace?p.aiControl.strategicPlanner?.exportState?.()??null:p.aiControl.getStrategicPlanner().exportState()):null,
                 fogExplored: playerUsesFogOfWar(p) && p.fogExplored
                 ? p.fogExplored.map(row => row.map(v => v ? 1 : 0))
                 : null,
@@ -969,7 +972,11 @@
             savedMap
         };
 
-        localStorage.setItem("savedGame", JSON.stringify(data));
+        return data;
+    }
+
+    function saveGame() {
+        localStorage.setItem("savedGame", JSON.stringify(buildGameSave()));
     }
 
     function resize() // (gameSize, baseSize, displaySize, resolution)

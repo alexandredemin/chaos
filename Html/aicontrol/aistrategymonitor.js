@@ -178,25 +178,29 @@ class AIStrategyOverlay
 }
 
 const AIStrategyMonitor={
-	visible:false,mode:'auto',scene:null,selected:null,turnPlayer:null,lastTick:0,
+	visible:false,overlayEnabled:false,mode:'auto',scene:null,selected:null,turnPlayer:null,lastTick:0,
 	renderer:new AIStrategyOverlay(),panel:null,rows:new Map(),unsubscribe:null,
 	init()
 	{
 		document.addEventListener('keydown',e=>{
 			if(e.key==='F9'){e.preventDefault();if(!e.repeat)this.visible?this.close():this.open();return;}
-			if(!this.visible||e.repeat||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName)||e.target?.isContentEditable)return;
+			if((!this.visible&&!this.overlayEnabled)||e.repeat||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName)||e.target?.isContentEditable)return;
 			if(e.key==='['||e.key===']'){e.preventDefault();this.cycle(e.key==='['?-1:1);}
 		},true);
 	},
 	attach(scene)
 	{
-		this.detach();this.scene=scene;this.turnPlayer=null;this.selected=null;this.lastTick=-Infinity;
+		this.detach();this.scene=scene;this.turnPlayer=null;
+		if(typeof AITraceRecorder!=='undefined')AITraceRecorder.attach(scene);
+		this.selected=null;this.lastTick=-Infinity;
 		this.unsubscribe=ScenarioEvents.on('turn_started',e=>{this.turnPlayer=e.player;this.refresh(true);});
 		scene.events.once('shutdown',()=>{if(this.scene===scene)this.detach();});
 	},
 	detach()
 	{
-		this.unsubscribe?.();this.unsubscribe=null;this.close();this.scene=null;this.selected=null;this.turnPlayer=null;this.rows.clear();
+		this.unsubscribe?.();this.unsubscribe=null;this.close();this.overlayEnabled=false;this.renderer.clear();
+		if(typeof AITraceRecorder!=='undefined')AITraceRecorder.detach();
+		this.scene=null;this.selected=null;this.turnPlayer=null;this.rows.clear();
 		if(this.roster)this.roster.replaceChildren();
 		if(this.notice)this.notice.textContent='';
 	},
@@ -204,17 +208,17 @@ const AIStrategyMonitor={
 	open()
 	{
 		if(!this.scene)return;
-		this.ensureUI();this.visible=true;this.panel.style.display='block';this.takeOverlay();this.refresh(true);
+		this.ensureUI();this.visible=true;this.overlayEnabled=true;this.panel.style.display='block';this.takeOverlay();this.refresh(true);
 	},
-	close(){this.visible=false;this.renderer.clear();if(this.panel)this.panel.style.display='none';},
+	close(){this.visible=false;if(this.panel)this.panel.style.display='none';},
 	takeOverlay()
 	{
-		if(this.visible&&this.mode!=='off'&&typeof AITest!=='undefined'&&AITest.guardOverlayMode==='strategy:goals')AITest.setGuardOverlayMode('none');
+		if(this.overlayEnabled&&this.mode!=='off'&&typeof AITest!=='undefined'&&AITest.guardOverlayMode==='strategy:goals')AITest.setGuardOverlayMode('none');
 	},
 	setMode(mode)
 	{
 		if(!['auto','manual','off'].includes(mode))return;
-		this.mode=mode;this.takeOverlay();this.refresh(true);
+		this.mode=mode;this.overlayEnabled=true;this.takeOverlay();this.refresh(true);
 	},
 	select(player){if(!this.eligible().includes(player))return;this.selected=player;this.setMode('manual');},
 	cycle(delta)
@@ -244,15 +248,35 @@ const AIStrategyMonitor={
 		this.roster=el('div','',this.panel);
 		const nav=row(this.panel);this.button('‹ [',()=>this.cycle(-1),nav);this.heading=el('strong','',nav);this.heading.style.flex='1';this.button('] ›',()=>this.cycle(1),nav);
 		this.limitRow=row(this.panel);el('span','Max active goals:',this.limitRow);this.limit=this.selectBox([['1','1'],['2','2'],['3','3']],v=>{
-			const graph=AIStrategyView.graph(this.selected);if(graph){graph.config.maxActiveGoals=Number(v);this.notice.textContent='Goal limit applies at next planning';}
+			const graph=AIStrategyView.graph(this.selected);if(graph){graph.config.maxActiveGoals=Number(v);this.notice.textContent='Goal limit applies at next planning';
+				if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.record('strategy','planner_config_changed',()=>({player:AITraceRecorder.player(this.selected),maxActiveGoals:Number(v)}));}
 		},this.limitRow);
 		this.summary=el('pre','',this.panel);this.summary.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:8px;border:1px solid #515b65;line-height:1.45';
 		const details=el('details','',this.panel);this.details=details;el('summary','Candidates / allocation / operation details',details);this.detail=el('pre','',details);this.detail.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font:11px monospace;max-height:260px;overflow:auto';details.ontoggle=()=>{if(details.open)this.refresh();};
 		const footer=row(this.panel);this.button('Export snapshot (.json)',()=>{
 			const ok=AITest.exportGameDiagnostics({player:this.selected,players:this.eligible()});this.notice.textContent=ok?'Snapshot exported (all active computer players)':'Export failed — see console';
 		},footer);
+		if(typeof AITraceRecorder!=='undefined')
+		{
+			const trace=row(this.panel);el('strong','AI Trace (opt-in)',trace);this.traceChecks={};
+			for(const [kind,label] of [['strategy','Strategy'],['tactics','Tactics'],['events','Events']])
+			{
+				const l=el('label','',trace),c=el('input','',l);c.type='checkbox';c.onchange=()=>{AITraceRecorder.set(kind,c.checked);this.refreshTrace();};
+				this.traceChecks[kind]=c;el('span',label,l);
+			}
+			this.traceStatus=el('div','',this.panel);this.traceStatus.style.color='#aab8c5';
+			const controls=row(this.panel);this.button('Stop all',()=>{for(const kind of Object.keys(AITraceRecorder.flags))AITraceRecorder.set(kind,false);this.refreshTrace();},controls);this.traceExport=this.button('Export AI history',()=>{this.notice.textContent=AITraceRecorder.export()?'AI history exported':'No history or export failed';},controls);
+			this.button('Clear history',()=>{if(!AITraceRecorder.records.length||confirm('Stop recording and discard AI history?')){AITraceRecorder.reset();this.refreshTrace();}},controls);
+		}
 		this.notice=el('div','',this.panel);this.notice.style.cssText='color:#aab8c5;margin-top:6px';
-		el('div','[ / ] = select player · F9 = close · Human turn: Auto hides overlay',this.panel).style.color='#9da9b5';
+		el('div','[ / ] = select player · F9 = hide panel · Overlay stays active',this.panel).style.color='#9da9b5';
+	},
+	refreshTrace()
+	{
+		if(!this.traceChecks)return;
+		const t=AITraceRecorder;for(const [kind,c] of Object.entries(this.traceChecks)){c.checked=t.flags[kind];c.disabled=t.previousGame||t.stopReason==='size limit reached';}
+		this.traceStatus.textContent=(t.active()?'Recording':t.stopReason||'OFF')+' | '+t.records.length+' records | '+(t.bytes/1048576).toFixed(2)+' / '+(t.limitBytes/1048576)+' MiB';
+		this.traceExport.disabled=!t.records.length;
 	},
 	updateRows(list)
 	{
@@ -277,16 +301,19 @@ const AIStrategyMonitor={
 	},
 	tick(scene)
 	{
-		if(!this.visible||scene!==this.scene)return;
+		if(scene!==this.scene||(!this.visible&&(!this.overlayEnabled||this.mode==='off')))return;
 		const now=performance.now();if(now-this.lastTick<200)return;this.lastTick=now;this.refresh();
 	},
 	refresh(force=false)
 	{
-		if(!this.visible||!this.scene||!this.panel)return;
+		if(!this.scene||(!this.visible&&!this.overlayEnabled))return;
 		const list=this.eligible();
 		if(this.mode==='auto'&&list.includes(this.turnPlayer))this.selected=this.turnPlayer;
 		if(!list.includes(this.selected))this.selected=list[0]||null;
-		this.modeSelect.value=this.mode;this.updateRows(list);
+		const overlay=this.overlayEnabled?(this.mode==='auto'?(list.includes(this.turnPlayer)?this.turnPlayer:null):this.mode==='manual'?this.selected:null):null;
+		if(overlay)this.renderer.refresh(overlay,this.scene,force);else this.renderer.clear();
+		if(!this.visible||!this.panel)return;
+		this.refreshTrace();this.modeSelect.value=this.mode;this.updateRows(list);
 		const p=this.selected,graph=AIStrategyView.graph(p);
 		this.heading.textContent=p?p.name+(p===this.turnPlayer?' · active turn':''):'No computer wizards';
 		this.limitRow.style.display=graph?'flex':'none';if(graph&&document.activeElement!==this.limit)this.limit.value=String(graph.config.maxActiveGoals);
@@ -297,8 +324,6 @@ const AIStrategyMonitor={
 			const detail=graph?AITest.formatGraphDecision(graph):p?.aiControl.getStrategicPlannerName()==='graph'?'Waiting for the first Graph S1 planning call.':'Graph-specific details are unavailable for Legacy.';
 			if(this.detail.textContent!==detail)this.detail.textContent=detail;
 		}
-		const overlay=this.mode==='auto'?(list.includes(this.turnPlayer)?this.turnPlayer:null):this.mode==='manual'?p:null;
-		if(overlay)this.renderer.refresh(overlay,this.scene,force);else this.renderer.clear();
 	}
 };
 AIStrategyMonitor.init();

@@ -187,3 +187,15 @@ sim.goals=new Map([[a.key,s]]);sim.activeKeys=[a.key];
 const restored=new GraphStrategicPlanner(ai,planner.config);assert(restored.restoreState(JSON.parse(JSON.stringify(sim.exportState()))));
 assert.equal(restored.goals.get(a.key).assemblyDeadline,9);assert.equal(restored.goals.get(a.key).assemblyExtensionUsed,true);
 console.log('AI_GRAPH_ALLOCATION_ASSEMBLY_PASS',{score:trial.score,regression:'18/19 and lagging members',coverageChecks:450});
+
+// S1.3: run an actual Graph planning pass with opt-in recording enabled.
+Object.assign(context,{TextEncoder,document:{addEventListener(){}},buildGameSave:()=>({test:true})});
+load('../scenarioevents.js');load('aitracerecorder.js');load('aistrategymonitor.js');
+const trace=cls('AITraceRecorder');trace.attach({});trace.set('strategy',true);
+ai.getStrategicPlanner=()=>locked;ai.getStrategicPlannerName=()=> 'graph';ai.isInvisibleUnit=()=>false;
+cls('AIControl').prototype.planning.call(ai,false);
+const history=trace.records.map(JSON.parse),portfolio=history.find(e=>e.type==='strategy_portfolios'),decision=history.find(e=>e.type==='strategy_decision');
+assert(portfolio&&decision,'actual Graph plan records evaluated portfolio and committed decision');
+assert(portfolio.data.alternatives.length>0&&Number.isFinite(portfolio.data.chosen.score));
+assert.equal(decision.data.graph.state.turn,locked.turn);assert(!trace.stopReason);trace.detach();
+console.log('AI_GRAPH_TRACE_PASS: actual graph decision, portfolios and state serialized');

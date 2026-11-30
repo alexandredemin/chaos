@@ -15,9 +15,9 @@ Alternatively copy the supplied changed files into the corresponding paths in th
 
 ## Controls
 
-- F9: open/close the non-modal right-side Strategy Monitor. Closing clears its overlay.
+- F9: open/close the non-modal right-side Strategy Monitor. Since S1.3, closing hides only the panel; the selected overlay stays active until Off or scene shutdown.
 - Auto follow (initial mode): follow the current computer wizard, using the existing `turn_started` event. On human/independent turns hide the overlay, retain the last inspected computer's details.
-- Manual: select a player by clicking its name, Show, or `[` / `]` while the panel is open. Manual ignores turn changes. Click Showing to hide, or select Off. Off preserves the selected player's report.
+- Manual: select a player by clicking its name, Show, or `[` / `]` while the panel is open or its overlay has been enabled. Manual ignores turn changes. Click Showing to hide, or select Off. Off preserves the selected player's report.
 - Per-player planner dropdown: uses the existing `AIControl.setStrategicPlanner` API, not an immediate planning call. The next strategic planning call uses the selected algorithm. Changing a planner creates its new instance, as in F8; do not switch a committed operation unless intentionally testing planner switching.
 - Max active goals: per-player Graph S1 setting, next planning call; same non-persisted configuration semantics as F8.
 - Candidates / allocation / operation details: expand to view the existing Graph diagnostic report. The main panel shows actual current orders, assigned/available strength, assembly arrival (computed from live positions), last READY CHECK figures and deadlines. These two arrival/readiness figures may legitimately differ between strategic turns.
@@ -34,7 +34,7 @@ F6/F7/F8 tactical controls remain available. F8 and F9 share a renderer implemen
 - `tests/ai_strategy_monitor.test.js` — integration harness (Node, no dependencies).
 - This README.
 
-The panel refresh is throttled to 200ms and only runs while visible; turn transitions refresh immediately. Map graphics are invalidated on player/planner/phase/position/order/mask changes. No AI planning is triggered by display updates. No history recorder or persistent logging is added (S1.3 is separate).
+The panel refresh is throttled to 200ms and only runs while visible; since S1.3 the overlay refresh continues separately while hidden; turn transitions refresh immediately. Map graphics are invalidated on player/planner/phase/position/order/mask changes. No AI planning is triggered by display updates. History recording is described in GRAPH_S1_TRACE_RECORDER.md (S1.3).
 
 ## Tests
 

@@ -618,7 +618,7 @@ const AITest = {
 	setGuardOverlayMode(mode)
 	{
 		this.guardOverlayMode=mode||'none';
-		if(this.guardOverlayMode==='strategy:goals'&&typeof AIStrategyMonitor!=='undefined'&&AIStrategyMonitor.visible)AIStrategyMonitor.setMode('off');
+		if(this.guardOverlayMode==='strategy:goals'&&typeof AIStrategyMonitor!=='undefined'&&AIStrategyMonitor.overlayEnabled)AIStrategyMonitor.setMode('off');
 		this.guardOverlaySignature=null;
 		if(this.guardOverlayMode==='none')this.clearGuardOverlay();
 		else this.refreshGuardOverlay(true);

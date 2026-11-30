@@ -701,6 +701,7 @@ class AIControl
         const strategicGoal=AIOrder.goal(order);
         if(orderType==='move_to'&&strategicGoal&&this.navigator.reached(unit,order))
         {
+            if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics'))AITraceRecorder.tactical(this,unit,order,mainGoal,profile,null,testOverride,'MOVE_TO reached');
             this.completeMoveToOrder(unit,order);
             console.log(unit.config.name+' MOVE_TO completed at '+unit.mapX+','+unit.mapY);
             if(this.aiTestSingleStepUnit===unit)this.finishAITestSingleStep(unit);
@@ -711,6 +712,8 @@ class AIControl
         const result = planner.plan();
         const action = result.actions && result.actions.length ? result.actions[0] : null;
         const testTag=testOverride?' [TEST]':'';
+        const traceDecisionId=typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics')
+            ?AITraceRecorder.tactical(this,unit,order,mainGoal,profile,result,testOverride,action?null:'no progressing tactical action'):null;
 
         if(action == null)
         {
@@ -720,13 +723,17 @@ class AIControl
         }
 
         console.log(unit.config.name + ' ' + (orderType || 'none') + ' [' + profile + ']' + testTag + ' plan: ' + result.actions.map(a => a.label || a.type).join(' -> ') + ' score=' + result.score.toFixed(2));
-        this.executeTacticalAction(unit,action);
+        if(traceDecisionId!==null)this.executeTacticalAction(unit,action,{traceDecisionId});
+        else this.executeTacticalAction(unit,action);
     }
 
     executeTacticalAction(unit,action,options={})
     {
         const singleStep = options.singleStep === true;
+        const trace=typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics');
+        if(trace)AITraceRecorder.dispatch(unit,action,'attempt',null,options.traceDecisionId,singleStep);
         const fail = () => {
+            if(trace)AITraceRecorder.dispatch(unit,action,'rejected','dispatch failed or unavailable',options.traceDecisionId,singleStep);
             if(singleStep)
             {
 				this.finishAITestSingleStep(unit);
@@ -734,7 +741,7 @@ class AIControl
             }
             this.pass();
         };
-        const retry = () => singleStep ? fail() : this.step(unit);
+        const retry = () => {if(singleStep)fail();else{if(trace)AITraceRecorder.dispatch(unit,action,'rejected','target invalid; replan',options.traceDecisionId,singleStep);this.step(unit);}};
 
         if(action == null)
         {
@@ -1015,6 +1022,9 @@ class AIControl
                 }
             }
         }
+        if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics'))AITraceRecorder.record('tactics','wizard_decision',()=>({unit:AITraceRecorder.unit(unit),
+            plannedSpell:unit.aiControl.plannedSpell?.id??null,affordableSummons,expectedIncome,currentUpkeep,nearbyEnemies:enemies.length,
+            canCast:!!unit.aiControl.plannedSpell&&unit.features.mana>=unit.aiControl.plannedSpell.cost}));
         // check if we can cast planned spell
         if (unit.aiControl.plannedSpell) {
 
@@ -1529,10 +1539,13 @@ class AIControl
 
     setStrategicPlanner(id)
     {
+        const trace=typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy');
+        const oldId=trace?this.getStrategicPlannerName():null;
         const planner=AIStrategicPlannerRegistry.create(id,this);
         this.strategicPlanner=planner;
         this.strategicPlannerId=id;
         if(this.player)this.player.strategicPlannerId=id;
+        if(trace)AITraceRecorder.record('strategy','planner_changed',()=>({player:AITraceRecorder.player(this.player),from:oldId,to:id}));
         return planner;
     }
 
@@ -1541,7 +1554,12 @@ class AIControl
 
     planning(midTurn=false)
     {
-        return this.getStrategicPlanner().plan(midTurn);
+        const planner=this.getStrategicPlanner();
+        if(typeof AITraceRecorder==='undefined'||!AITraceRecorder.enabled('strategy'))return planner.plan(midTurn);
+        const planningId=AITraceRecorder.strategyStart(this,planner,midTurn);
+        const result=planner.plan(midTurn);
+        AITraceRecorder.strategyEnd(this,planner,midTurn,planningId);
+        return result;
     }
   
     /*
@@ -1716,6 +1734,7 @@ class AIControl
             reason:AIOrder.reason(order),profile:order.profile,priority:order.priority,
             state:same?AIOrder.state(old):order.state||{}
         });
+        if(!same&&typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.orderChange(unit,old,ai.order);
         return ai.order;
     }
 
@@ -1769,6 +1788,7 @@ class AIControl
         }
         if(order==null)
         {
+            if(ai.order&&typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.orderChange(unit,ai.order,null);
             ai.order=null;
             ai.macroMove=null;
             return;
@@ -1785,6 +1805,7 @@ class AIControl
         });
         ai.order.state.aggression=agression;
         if(newReason!=='intercept')delete ai.order.state.threatTurns;
+        if(!sameOrder&&typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.orderChange(unit,old,ai.order);
     }
 
   

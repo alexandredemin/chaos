@@ -201,6 +201,7 @@ class Item
 							const maxHealth = unit.config.features.health;
 							const value = this.config.effectValue || 1;
 							unit.features.health = Math.min(maxHealth, unit.features.health + value);
+							if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','unit_healed',()=>({unitId:unit.id,health:unit.features.health,source:'healing_potion'}));
 
 							finishItemAction(callbackObject, {
 								success: true,
