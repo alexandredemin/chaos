@@ -184,8 +184,12 @@ const AIStrategyMonitor={
 	{
 		document.addEventListener('keydown',e=>{
 			if(e.key==='F9'){e.preventDefault();if(!e.repeat)this.visible?this.close():this.open();return;}
-			if((!this.visible&&!this.overlayEnabled)||e.repeat||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName)||e.target?.isContentEditable)return;
-			if(e.key==='['||e.key===']'){e.preventDefault();this.cycle(e.key==='['?-1:1);}
+			if(!this.scene||e.repeat||e.ctrlKey||e.altKey||e.metaKey||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName)||e.target?.isContentEditable)return;
+			// Hidden monitor: do not activate an explicitly disabled overlay.
+			if(!this.visible&&(!this.overlayEnabled||this.mode==='off'))return;
+			// Physical bracket keys also work in non-Latin keyboard layouts.
+			const delta=e.code==='BracketLeft'||e.key==='['?-1:e.code==='BracketRight'||e.key===']'?1:0;
+			if(delta&&this.eligible().length){e.preventDefault();this.cycle(delta);}
 		},true);
 	},
 	attach(scene)
@@ -210,7 +214,14 @@ const AIStrategyMonitor={
 		if(!this.scene)return;
 		this.ensureUI();this.visible=true;this.overlayEnabled=true;this.panel.style.display='block';this.takeOverlay();this.refresh(true);
 	},
-	close(){this.visible=false;if(this.panel)this.panel.style.display='none';},
+	close()
+	{
+		this.visible=false;
+		if(!this.panel)return;
+		// Release focus from hidden form controls so global shortcuts work.
+		if(this.panel.contains(document.activeElement))document.activeElement?.blur();
+		this.panel.style.display='none';
+	},
 	takeOverlay()
 	{
 		if(this.overlayEnabled&&this.mode!=='off'&&typeof AITest!=='undefined'&&AITest.guardOverlayMode==='strategy:goals')AITest.setGuardOverlayMode('none');
@@ -269,7 +280,7 @@ const AIStrategyMonitor={
 			this.button('Clear history',()=>{if(!AITraceRecorder.records.length||confirm('Stop recording and discard AI history?')){AITraceRecorder.reset();this.refreshTrace();}},controls);
 		}
 		this.notice=el('div','',this.panel);this.notice.style.cssText='color:#aab8c5;margin-top:6px';
-		el('div','[ / ] = select player · F9 = hide panel · Overlay stays active',this.panel).style.color='#9da9b5';
+		el('div','[ / ] = select player · F9 = hide panel · Hidden Off ignores [ / ]',this.panel).style.color='#9da9b5';
 	},
 	refreshTrace()
 	{

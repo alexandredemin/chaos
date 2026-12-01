@@ -9,10 +9,12 @@ class Element
 	setAttribute(k,v){this.attributes[k]=v;}
 	addEventListener(k,v){this.listeners[k]=v;}
 	click(){this.onclick?.();}
+	contains(e){return this===e||this.children.some(c=>c.contains(e));}
+	blur(){if(document.activeElement===this)document.activeElement=null;}
 	remove(){}
 }
 const document={body:new Element('body'),listeners:{},activeElement:null,createElement:t=>new Element(t),addEventListener(k,v){(this.listeners[k]??=[]).push(v);}};
-const key=k=>{for(const handler of document.listeners.keydown)handler({key:k,target:document.body,preventDefault(){}});};
+const key=(k,options={})=>{let prevented=false;for(const handler of document.listeners.keydown)handler({key:k,target:document.activeElement||document.body,preventDefault(){prevented=true;},...options});return prevented;};
 let clock=0,download=null,saveCalls=0,shutdown=null,checkpoints=0;
 class FakeBlob{constructor(parts){this.parts=parts;}}
 const map={width:30,height:30,tileWidth:16,tileHeight:16,tileToWorldXY(x,y){return {x:x*16,y:y*16};}};
@@ -67,6 +69,19 @@ assert.equal(AITest.exportGameDiagnostics({player:p1,players:Monitor.eligible()}
 AITest.debugUnit=p1.fighter;AITest.setGuardOverlayMode('strategy:goals');assert.equal(Monitor.mode,'off');assert(AITest.strategyRenderer.objects.length>0);
 Monitor.setMode('auto');assert.equal(AITest.guardOverlayMode,'none');assert.equal(AITest.strategyRenderer.objects.length,0);assert(Monitor.renderer.objects.length>0);
 AITest.clearGuardOverlay();assert(Monitor.renderer.objects.length>0);
+// Hidden manual shortcuts must switch between TWO living computer players.
+Monitor.select(p1);document.activeElement=Monitor.modeSelect;key('F9');
+assert(!Monitor.visible);assert.equal(document.activeElement,null);assert.equal(Monitor.renderer.player,p1);
+assert(key(']'));assert.equal(Monitor.selected,p2);assert.equal(Monitor.renderer.player,p2);
+assert(key('х',{code:'BracketLeft'}));assert.equal(Monitor.selected,p1);assert.equal(Monitor.renderer.player,p1);
+assert(key('ъ',{code:'BracketRight'}));assert.equal(Monitor.selected,p2);assert.equal(Monitor.renderer.player,p2);
+assert(!key('[',{target:new Element('input')}));assert.equal(Monitor.selected,p2);
+assert(!key('[',{ctrlKey:true}));assert.equal(Monitor.selected,p2);
+assert(!key('[',{repeat:true}));assert.equal(Monitor.selected,p2);
+Monitor.setMode('off');assert(!key('['));assert(!key('ъ',{code:'BracketRight'}));
+assert.equal(Monitor.mode,'off');assert.equal(Monitor.selected,p2);assert.equal(Monitor.renderer.objects.length,0);
+key('F9');assert(Monitor.visible);assert(key('['));assert.equal(Monitor.mode,'manual');assert.equal(Monitor.selected,p1);
+Monitor.setMode('auto');Events.beginTurn(p1,0);
 // Restored state, no lastDecision; player death removes stale objects and selection.
 graph.lastDecision=null;Monitor.refresh(true);assert.match(Monitor.summary.textContent,/restored\/current assignments/);
 p1.wizard.died=true;Monitor.refresh(true);assert.equal(Monitor.rows.size,1);assert.equal(Monitor.renderer.objects.length,0);assert.equal(Monitor.selected,p2);
