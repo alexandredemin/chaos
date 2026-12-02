@@ -184,12 +184,12 @@ class GraphStrategicPlanner
             const degree=(graph.adjacency[z.id]||[]).length;
             const isArena=z.area>cfg.maxHoldArea;
             const oldState=this.goals.get(this.keyOfZone(z)),oldCapture=oldState?.type==='CAPTURE_ZONE';
-            if(knownEnemies.length||oldCapture&&(this.isCommitted(oldState)||!friends.length))
+            if(enemies.length||oldCapture&&(this.isCommitted(oldState)||!friends.length))
             {
                 // Only one zone objective per zone (CAPTURE replaces HOLD).
                 candidates.push({key:this.keyOfZone(z),type:'CAPTURE_ZONE',zoneId:z.id,x:z.x,y:z.y,
-                    enemies:knownEnemies,value:7+Math.min(6,enemyStrength*.3)+Math.min(2,degree*.35),
-                    required:Math.max(cfg.minCaptureStrength,enemyStrength*cfg.captureStrengthFactor)});
+                    enemies,value:7+Math.min(6,enemyStrength*.3)+Math.min(2,degree*.35),
+                    required:this.captureRequired(enemyStrength,enemies.length-knownEnemies.length)});
             }
             else if(!isArena&&!enemies.some(u=>u===u.player?.wizard))
             {
@@ -406,7 +406,7 @@ class GraphStrategicPlanner
             assignedStrength:old.assignedStrength,requiredStrength:old.requiredStrength,
             readyStrength:old.readyStrength,pendingStrength:old.pendingStrength,potentialStrength:old.potentialStrength,
             requiredAtReady:old.requiredAtReady,pendingMembers:old.pendingMembers,
-            assemblyDecision:old.assemblyDecision,assemblySelection:old.assemblySelection});
+            assemblyDecision:old.assemblyDecision,assemblySelection:old.assemblySelection,assemblyReserveRejected:old.assemblyReserveRejected});
         if(this.goalEvents.length>20)this.goalEvents.shift();
     }
 
@@ -430,33 +430,37 @@ class GraphStrategicPlanner
     {
         for(const [unit,k] of [...this.assignments])if(k===key)this.assignments.delete(unit);
     }
-    endOperation(state,status,reason)
+    endOperation(state,status,reason,cooldown=this.config.abortCooldownTurns)
     {
         if(state.finished)return;
         state.finished=true;state.status=status;state.phase=status;state.result=status;state.abortReason=reason;
         this.finishGoal(state.key,status,reason);
-        if(status==='ABORTED')this.cooldowns.set(state.key,this.turn+this.config.abortCooldownTurns);
+        if(status==='ABORTED')this.cooldowns.set(state.key,this.turn+cooldown);
         this.clearAssignment(state.key);
         this.activeKeys=this.activeKeys.filter(key=>key!==state.key);
         for(const u of this.ai.player.units)
             if(u?.aiControl?.graphAssignment?.key===state.key)u.aiControl.graphAssignment=null;
     }
-    actualEnemyStrength(state,graph)
-    {
-        const targetZone=state.type==='ATTACK_WIZARD'
-            ?this.zoneAt(graph,players[state.targetPlayerIndex]?.wizard?.mapX,players[state.targetPlayerIndex]?.wizard?.mapY)
-            :state.zoneId;
-        const enemies=units.filter(e=>!e.died&&e.player!==this.ai.player&&this.ai.isUnitKnown(e)&&
-            this.areaAt(graph,e.mapX,e.mapY)===targetZone&&e!==e.player?.wizard);
-        return enemies.reduce((n,e)=>n+this.strength(e),0);
-    }
-    requiredNow(state,graph,enemy=this.actualEnemyStrength(state,graph))
-    {
-        const expected=state.type==='ATTACK_WIZARD'
-            ?Math.max(this.config.minAttackStrength,4+enemy*this.config.attackStrengthFactor)
-            :Math.max(this.config.minCaptureStrength,enemy*this.config.captureStrengthFactor);
-        return expected;
-    }
+	// A wizard's strategic kill value (100) is not its defensive combat strength.
+	captureRequired(ordinary,wizards)
+	{
+		return Math.max(this.config.minCaptureStrength,ordinary*this.config.captureStrengthFactor)+wizards*this.config.captureWizardStrength;
+	}
+	enemyAssessment(state,graph)
+	{
+		const enemies=units.filter(e=>e&&!e.died&&e.player!==this.ai.player&&this.ai.isUnitKnown(e)&&
+			this.areaAt(graph,e.mapX,e.mapY)===state.zoneId);
+		const ordinary=enemies.filter(e=>e!==e.player?.wizard).reduce((n,e)=>n+this.strength(e),0);
+		const wizards=state.type==='CAPTURE_ZONE'?enemies.filter(e=>e===e.player?.wizard).length:0;
+		return {ordinary,wizards,total:ordinary+wizards*this.config.captureWizardStrength};
+	}
+	actualEnemyStrength(state,graph){return this.enemyAssessment(state,graph).total;}
+	requiredNow(state,graph,enemy=this.enemyAssessment(state,graph))
+	{
+		return state.type==='ATTACK_WIZARD'
+			?Math.max(this.config.minAttackStrength,4+enemy.ordinary*this.config.attackStrengthFactor)
+			:this.captureRequired(enemy.ordinary,enemy.wizards);
+	}
     operationMembers(state)
     {
         return this.members([...new Set([...(state.initialGroup||[]),...(state.reinforcementMembers||[])])]);
@@ -490,10 +494,10 @@ class GraphStrategicPlanner
                 reason:detached?'intercept':Number.isFinite(eta)?'en route':'unreachable'});
         }
         pending.sort((a,b)=>(a.eta??Infinity)-(b.eta??Infinity)||a.unitId-b.unitId);
-        const enemy=this.actualEnemyStrength(state,graph),required=this.requiredNow(state,graph,enemy);
+        const enemy=this.enemyAssessment(state,graph),required=this.requiredNow(state,graph,enemy);
         const strength=ready.reduce((n,u)=>n+this.strength(u),0);
         state.readyMembers=ready.map(u=>u.id);state.readyStrength=strength;
-        state.enemyStrengthAtReady=enemy;state.requiredAtReady=required;
+        state.enemyStrengthAtReady=enemy.total;state.enemyWizardCountAtReady=enemy.wizards;state.requiredAtReady=required;
         state.pendingMembers=pending;
         return {ready,strength,pending,required,threshold:required*this.config.strengthThreshold};
     }
@@ -524,16 +528,20 @@ class GraphStrategicPlanner
             for(const u of this.operationMembers(other))busy.add(u);
         const roster=new Set([...(state.initialGroup||[]),...(state.reinforcementMembers||[])]);
         return this.ai.player.units.filter(u=>u&&!u.died&&u!==this.ai.player.wizard&&
-            !reserved.has(u)&&!busy.has(u)&&!roster.has(u.id));
+            !reserved.has(u)&&!busy.has(u)&&!roster.has(u.id)&&!state.assemblyExcludedIds?.includes(u.id));
     }
     selectReinforcements(state,required,ready,reserved,graph)
     {
         if(!state.assembly)return null;
         const deficit=Math.max(0,required-ready),candidates=[];
+        const safety=this.assemblyPlanner.safety(state,graph,this.assemblyPlanner.wizardPositions(state,graph,state.assembly.safetyWizards||[]));
+        state.assemblyReserveRejected=[];
         for(const u of this.reserveCandidates(state,reserved,graph))
         {
             const eta=this.assemblyPlanner.eta(u,state.assembly);
             if(eta>this.config.maxWaitReinforcementTurns)continue;
+            const issue=this.assemblyPlanner.areaRouteIssue(u,state.assembly,safety);
+            if(issue){state.assemblyReserveRejected.push({memberId:u.id,...issue});continue;}
             candidates.push({unit:u,eta,strength:this.strength(u)});
         }
         candidates.sort((a,b)=>a.eta-b.eta||b.strength-a.strength||a.unit.id-b.unit.id);
@@ -647,29 +655,34 @@ class GraphStrategicPlanner
         if(state.finished)return;
         if(state.phase==='PREPARING')return;
         if(this.success(state,graph)){this.endOperation(state,'COMPLETED','objective achieved');return;}
+        const remaining=this.members(state.initialGroup);
+        if(!remaining.length&&!(state.phase==='WAIT_REINFORCEMENTS'&&this.members(state.reinforcementMembers).length)){this.endOperation(state,'ABORTED','initial assault group eliminated');return;}
 		let nextZone=state.zoneId,target=null;
 		if(state.type==='ATTACK_WIZARD')
 		{
 			target=players[state.targetPlayerIndex]?.wizard;
 			if(!target||target.died){this.endOperation(state,'COMPLETED','enemy wizard defeated');return;}
-			nextZone=this.zoneAt(graph,target.mapX,target.mapY);
+			if(this.ai.isUnitKnown(target))nextZone=this.zoneAt(graph,target.mapX,target.mapY);
 			if(state.phase==='ASSAULT')state.zoneId=nextZone;
 		}
 		if(['ASSEMBLING','WAIT_REINFORCEMENTS'].includes(state.phase))
 		{
 			const zone=this.zone(nextZone,graph),goal={zoneId:nextZone,type:state.type,key:state.key,target,
-				targetId:state.targetId,x:target?.mapX??zone?.x,y:target?.mapY??zone?.y};
+				targetId:state.targetId,x:target&&this.ai.isUnitKnown(target)?target.mapX:zone?.x,y:target&&this.ai.isUnitKnown(target)?target.mapY:zone?.y,
+                required:this.requiredNow({...state,zoneId:nextZone},graph)};
 			const wizards=this.assemblyPlanner.wizardPositions(goal,graph,state.assembly?.safetyWizards||[]);
 			const relocated=nextZone!==state.zoneId;
-			const unsafe=state.assembly&&!this.assemblyPlanner.areaSafe(state.assembly,wizards);
+			const safety=this.assemblyPlanner.safety(goal,graph,wizards);
+            const unsafe=state.assembly?.cells.map(k=>this.assemblyPlanner.unsafeCell(...this.assemblyPlanner.xy(k),safety)).find(Boolean);
 			if(relocated||unsafe)
 			{
-				// Preserve the frozen roster, absolute deadlines and one-time WAIT.
+				// Preserve absolute deadlines and one-time WAIT; drop unsafe members only.
 				const members=this.operationMembers(state);
 				state.zoneId=nextZone;
-				const selected=this.assemblyPlanner.select(members,goal,graph,this.turn,wizards);
-				this.setAssemblySelection(state,selected,relocated?'target changed zone':'wizard too close');
-				if(selected.unreachable){this.endOperation(state,'ABORTED','assembly relocation out of reach');return;}
+				const selected=this.assemblyPlanner.select(members,goal,graph,this.turn,wizards,true);
+				this.setAssemblySelection(state,selected,relocated?'target changed zone':unsafe.reason);
+                if(this.rejectAssembly(state,selected,'assembly relocation out of reach'))return;
+                this.restrictAssemblyMembers(state,selected,goal.required);
 				state.optionalWaitDeadline=null;
 				if(!state.assembly)state.phase='READY_CHECK';
 				state.status=state.phase;
@@ -678,8 +691,6 @@ class GraphStrategicPlanner
 			}
 			if(state.assembly)state.assembly.safetyWizards=wizards;
 		}
-        const remaining=this.members(state.initialGroup);
-        if(!remaining.length&&!(state.phase==='WAIT_REINFORCEMENTS'&&this.members(state.reinforcementMembers).length)){this.endOperation(state,'ABORTED','initial assault group eliminated');return;}
         if(state.phase==='ASSEMBLING'||state.phase==='WAIT_REINFORCEMENTS')
             this.readyCheck(state,graph,reserved,state.reinforcementWaitUsed);
         else if(state.phase==='ASSAULT')
@@ -693,9 +704,45 @@ class GraphStrategicPlanner
     }
 	setAssemblySelection(state,result,reason)
 	{
-		const {selection,...area}=result;
+		const {selection,memberIds,unsafe,unreachable,...area}=result;
 		state.assemblySelection=selection?{...selection,reason}:null;
 		state.assembly=result.area===null||result.unreachable?null:area;
+	}
+	// Do not let a released assembly HOLD survive as another PREPARING order.
+	releaseAssemblyOrder(unit,key)
+	{
+		const order=this.ai.getOrder(unit),state=order&&AIOrder.state(order);
+		if(order&&!AIOrder.is(order,'intercept')&&(state?.assemblyKey===key||state?.graphGoalKey===key))this.ai.setOrder(unit,null);
+	}
+	// Release rejected members before issuing orders; no second allocator pass.
+	restrictAssemblyMembers(state,result,required)
+	{
+		if(!result.memberIds)return;
+		const keep=new Set(result.memberIds),old=this.operationMembers(state);
+		const excluded=old.filter(u=>!keep.has(u.id));
+		if(!excluded.length)return;
+		state.assemblyExcludedIds=[...new Set([...(state.assemblyExcludedIds||[]),...excluded.map(u=>u.id)])];
+		for(const field of ['initialGroup','activeMembers','reinforcementMembers'])
+			state[field]=(state[field]||[]).filter(id=>keep.has(id));
+		for(const u of excluded)
+		{
+			if(this.assignments.get(u)===state.key)this.assignments.delete(u);
+			this.releaseAssemblyOrder(u,state.key);
+			if(u.aiControl?.graphAssignment?.key===state.key)u.aiControl.graphAssignment=null;
+		}
+		state.assignedStrength=this.operationMembers(state).reduce((n,u)=>n+this.strength(u),0);
+		state.readiness=Math.min(1,state.assignedStrength/required);
+		state.lastStrength=state.assignedStrength;
+	}
+	rejectAssembly(state,result,unreachableReason)
+	{
+		if(result.unsafe)
+		{
+			for(const u of this.operationMembers(state))this.releaseAssemblyOrder(u,state.key);
+			this.endOperation(state,'ABORTED',result.selection.result,this.config.unsafeAssemblyCooldownTurns);return true;
+		}
+		if(result.unreachable){this.endOperation(state,'ABORTED',unreachableReason);return true;}
+		return false;
 	}
     startOperation(state,g,graph,reserved)
     {
@@ -713,7 +760,8 @@ class GraphStrategicPlanner
         state.phase='ASSEMBLING';state.status=state.phase;
         const result=this.assemblyPlanner.select(members,g,graph,this.turn);
         this.setAssemblySelection(state,result,'initial assembly');
-        if(result.unreachable){this.endOperation(state,'ABORTED','no path to objective');return;}
+        if(this.rejectAssembly(state,result,'no path to objective'))return;
+        this.restrictAssemblyMembers(state,result,g.required);
         if(!state.assembly){this.readyCheck(state,graph,reserved);return;}
         state.assemblyStartTurn=this.turn;
         // All members may already be inside the chosen compact area.
@@ -891,12 +939,16 @@ class GraphStrategicPlanner
                 for(const {unit} of g.assigned)next.set(unit,g.key);
                 for(const {unit} of g.assigned)if(!reserved.has(unit))this.applyOrder(unit,g,graph);
             }
-            goals.push({...g,phase:state.phase,status:state.phase,assembly:state.assembly,assemblySelection:state.assemblySelection,
+            const committed=this.isCommitted(state),roster=new Set([...(state.initialGroup||[]),...(state.reinforcementMembers||[])]);
+            const assigned=committed?g.assigned.filter(a=>roster.has(a.unit.id)):g.assigned;
+            const strength=assigned.reduce((n,a)=>n+this.strength(a.unit),0);
+            goals.push({...g,assigned,strength,goalScore:this.goalScore(g,assigned),
+                phase:state.phase,status:state.phase,assembly:state.assembly,assemblySelection:state.assemblySelection,
                 readyStrength:state.readyStrength,requiredAtReady:state.requiredAtReady,
                 pendingStrength:state.pendingStrength,potentialStrength:state.potentialStrength,pendingMembers:state.pendingMembers,
                 assemblyDeadline:state.assemblyDeadline,assemblyHardDeadline:state.assemblyHardDeadline,
                 waitDeadline:state.waitDeadline,assemblyDecision:state.assemblyDecision,
-                members:(state.initialGroup||[]).slice(),reinforcementWaitUsed:state.reinforcementWaitUsed||false});
+                assemblyReserveRejected:state.assemblyReserveRejected, members:(state.initialGroup||[]).slice(),reinforcementWaitUsed:state.reinforcementWaitUsed||false});
         }
         for(const [unit,key] of this.assignments)
             if(reserved.has(unit)&&!unit.died&&this.goals.has(key)&&!this.goals.get(key).finished)
@@ -1046,7 +1098,7 @@ class GraphStrategicPlanner
         this.commitAllocation=chosen.assignments;
         try{committed=this.commit(chosen,graph,available,midTurn,reserved);}
         finally{this.commitAllocation=null;}
-        this.lastDecision={turn:this.turn,score:chosen.score,goals:committed,
+        this.lastDecision={turn:this.turn,score:committed.reduce((n,g)=>n+g.goalScore,0),allocationScore:chosen.score,goals:committed,
             candidates,available:available.length,reserved:[...reserved],
             allocations:[...this.assignments].map(([u,key])=>({unit:u,key})),
             allocationDiagnostics:trial?.allocationDiagnostics,alternative:plans[0]?.score,reason:chosen===previous&&chosen!==plans[0]?'persistence':'best allocation',

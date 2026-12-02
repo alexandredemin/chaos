@@ -1177,7 +1177,9 @@ const AITest = {
 				lines.push('  Assembly selection: '+a.reason+' | '+a.result+' | '+a.candidates.length+' candidates'+
 					(a.wizards.length?' | wizard distance >= '+a.minWizardDistance+' ('+a.wizards.map(w=>'#'+w.unitId+' '+w.x+','+w.y).join('; ')+')':''));
 				for(const p of a.approaches)lines.push('    entry '+p.entrance.join(',')+' cost='+(p.cost??'-')+' '+(p.reason||''));
+                for(const e of a.excluded||[])lines.push('    excluded #'+e.memberId+' S='+e.strength+' '+e.stage+': '+e.reason+' Z'+(e.zoneId??'-')+' '+(e.cell?.join(',')||''));
 			}
+            for(const e of g.assemblyReserveRejected||[])lines.push('    reserve rejected #'+e.memberId+': '+e.reason+' Z'+(e.zoneId??'-'));
             if(g.assemblyDecision)
             {
                 const a=g.assemblyDecision;

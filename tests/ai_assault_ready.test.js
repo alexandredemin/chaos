@@ -126,11 +126,13 @@ planner.advanceOperation(capture,graph,new Set());assert.equal(capture.phase,'CO
 graph.zones[1].area=300;
 const choices=planner.generateCandidates(graph,planner.visibleZones(graph),planner.observed(graph,planner.visibleZones(graph)));
 assert(!choices.some(g=>g.key==='zone:2'&&g.type==='HOLD_ZONE'),'large arena captured without forced HOLD');
-// A purely one-cell-wide approach must NEVER become an assembly queue.
+// A purely one-cell-wide SAFE approach must NEVER become an assembly queue.
+// Remove the unrelated wizard so this exercises geometry, not S1.4 safety.
+theirWizard.died=true;
 for(let y=1;y<H-1;y++)if(y!==5)for(let x=1;x<W-1;x++)wall.add(index(x,y));
 u1.mapX=3;u1.mapY=5;u2.mapX=4;u2.mapY=5;third.mapX=5;third.mapY=5;
 const skinny=helper.select([u1,u2,third],{key:'zone:2',type:'CAPTURE_ZONE',zoneId:2,x:24,y:5},graph,planner.turn);
-assert.equal(skinny.unreachable,false,'corridor remains reachable');
+assert.equal(skinny.unreachable,false,'corridor remains reachable');assert(!skinny.unsafe);
 assert.equal(skinny.area,null,'no valid 2x2 or spare capacity in 1-cell corridor');
 wall.add(index(15,5));
 const severed=helper.select([u1,u2,third],{key:'zone:2',type:'CAPTURE_ZONE',zoneId:2,x:24,y:5},graph,planner.turn);

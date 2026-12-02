@@ -50,8 +50,8 @@ class AIStrategyView
 				readyStrength:g.readyStrength,pendingStrength:g.pendingStrength,potentialStrength:g.potentialStrength,
 				requiredAtReady:g.requiredAtReady,pendingMembers:g.pendingMembers,
 				assemblyDeadline:g.assemblyDeadline,assemblyHardDeadline:g.assemblyHardDeadline,
-				waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision,assembly:g.assembly,assemblySelection:g.assemblySelection})),
-			score:graph.lastDecision?.score,reason:graph.lastDecision?.reason,
+				waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision,assembly:g.assembly,assemblySelection:g.assemblySelection,assemblyReserveRejected:g.assemblyReserveRejected})),
+			score:graph.lastDecision?.score,allocationScore:graph.lastDecision?.allocationScore,reason:graph.lastDecision?.reason,
 			candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required})),
 			allocationDiagnostics:graph.lastDecision?.allocationDiagnostics,
 			state:graph.exportState(),events:graph.goalEvents.slice()};

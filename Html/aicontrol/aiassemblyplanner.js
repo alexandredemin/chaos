@@ -6,7 +6,7 @@ class AIAssemblyPlanner
     key(x,y){return y*map.width+x;}
     xy(k){return[k%map.width,Math.floor(k/map.width)];}
     inside(x,y){return x>=0&&y>=0&&x<map.width&&y<map.height;}
-	// Fixed strategic standoff, independent of the defender's planner and speed.
+	// Strategic safety uses known enemies only, not the defender's AI policy.
 	wizardPositions(goal,graph,previous=[])
 	{
 		const positions=[];
@@ -14,22 +14,85 @@ class AIAssemblyPlanner
 		{
 			const wizard=player.wizard;
 			if(player===this.ai.player||!wizard||wizard.died)continue;
-			const target=goal.type==='ATTACK_WIZARD'&&wizard.id===(goal.target?.id??goal.targetId);
-			const known=this.ai.isUnitKnown(wizard);
-			const last=previous.find(p=>p.unitId===wizard.id);
-			// An unseen wizard cannot reveal a new position through the assembly planner.
+			const known=this.ai.isUnitKnown(wizard),last=previous.find(p=>p.unitId===wizard.id);
 			if(!known&&!last)continue;
 			const x=known?wizard.mapX:last.x,y=known?wizard.mapY:last.y;
-			const zoneId=graph.cellZone?.[this.key(x,y)]||graph.areaZone?.[this.key(x,y)];
-			if(target||zoneId===goal.zoneId)positions.push({unitId:wizard.id,x,y,zoneId});
+			const k=this.key(x,y),zoneId=graph.cellZone?.[k]||graph.areaZone?.[k];
+			positions.push({unitId:wizard.id,x,y,zoneId});
 		}
 		return positions;
 	}
-	safe(x,y,wizards)
+	// Bounded, unweighted 8-neighbor distance through physical floor. Doors
+	// count as potential passages; no unit speed, tactical cost or intercept model.
+	nearEnemies(enemies)
 	{
-		return wizards.every(w=>Math.max(Math.abs(x-w.x),Math.abs(y-w.y))>=this.config.assemblyMinWizardDistance);
+		const limit=this.config.assemblyMinEnemyDistance,near=new Map(),queue=[];
+		if(limit<=0)return near;
+		for(const e of enemies)if(this.inside(e.x,e.y))
+		{
+			const k=this.key(e.x,e.y);if(near.has(k))continue;
+			const item={unitId:e.unitId,distance:0};near.set(k,item);queue.push([e.x,e.y,item]);
+		}
+		for(let i=0;i<queue.length;i++)
+		{
+			const [x,y,item]=queue[i];if(item.distance+1>=limit)continue;
+			for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)
+			{
+				if(!dx&&!dy)continue;
+				const nx=x+dx,ny=y+dy,k=this.key(nx,ny);
+				if(!this.inside(nx,ny)||near.has(k)||wallsLayer.getTileAt(nx,ny)?.properties?.collides===true)continue;
+				const next={unitId:item.unitId,distance:item.distance+1};near.set(k,next);queue.push([nx,ny,next]);
+			}
+		}
+		return near;
 	}
-	areaSafe(area,wizards){return area.cells.every(k=>this.safe(...this.xy(k),wizards));}
+	safety(goal,graph,wizards=this.wizardPositions(goal,graph))
+	{
+		const enemies=units.filter(u=>u&&!u.died&&u.player!==this.ai.player&&u!==u.player?.wizard&&this.ai.isUnitKnown(u))
+			.map(u=>({unitId:u.id,x:u.mapX,y:u.mapY,zoneId:graph.areaZone?.[this.key(u.mapX,u.mapY)]||0}));
+		const all=[...enemies,...wizards.map(w=>({...w,zoneId:graph.areaZone?.[this.key(w.x,w.y)]||0}))];
+		const hostile=new Map(),occupied=new Map();
+		for(const e of all)
+		{
+			occupied.set(this.key(e.x,e.y),e.unitId);
+			if(e.zoneId&&!hostile.has(e.zoneId))hostile.set(e.zoneId,e.unitId);
+		}
+		const generated=graph.mode!=='watershed';
+		return {graph,goal,wizards,hostile,occupied,generated,near:this.nearEnemies(enemies),
+			routeNear:generated?new Map():this.nearEnemies(all.filter(e=>e.zoneId!==goal.zoneId))};
+	}
+	unsafeCell(x,y,safety)
+	{
+		const {graph,wizards,hostile,generated,near}=safety,k=this.key(x,y),zoneId=graph.areaZone?.[k];
+		const w=wizards.find(w=>Math.max(Math.abs(x-w.x),Math.abs(y-w.y))<this.config.assemblyMinWizardDistance);
+		if(w)return {reason:'wizard too close',unitId:w.unitId,zoneId:w.zoneId,cell:[x,y]};
+		if(generated&&hostile.has(zoneId))return {reason:'hostile room',unitId:hostile.get(zoneId),zoneId,cell:[x,y]};
+		if(near.has(k))return {reason:'enemy too close',...near.get(k),zoneId,cell:[x,y]};
+		return null;
+	}
+	safe(x,y,wizards,safety=null)
+	{
+		return safety?!this.unsafeCell(x,y,safety):wizards.every(w=>Math.max(Math.abs(x-w.x),Math.abs(y-w.y))>=this.config.assemblyMinWizardDistance);
+	}
+	areaSafe(area,wizards,safety=null){return area.cells.every(k=>this.safe(...this.xy(k),wizards,safety));}
+	// Inspect the ordinary shortest path, never search for a safer detour.
+	// The objective room may be entered only on the final attack segment.
+	unsafeRoute(path,safety,allowTarget=false)
+	{
+		if(!path)return {reason:'unreachable route'};
+		const {graph,goal,hostile,occupied,generated,routeNear}=safety;
+		let inTarget=false;
+		for(const [x,y] of path.cells)
+		{
+			const k=this.key(x,y),zoneId=graph.areaZone?.[k]||0;
+			if(allowTarget&&(zoneId===goal.zoneId||x===goal.x&&y===goal.y)){inTarget=true;continue;}
+			if(inTarget)return {reason:'route leaves objective room',zoneId,cell:[x,y]};
+			if(generated&&hostile.has(zoneId))return {reason:'hostile room',unitId:hostile.get(zoneId),zoneId,cell:[x,y]};
+			if(occupied.has(k))return {reason:'enemy on route',unitId:occupied.get(k),zoneId,cell:[x,y]};
+			if(routeNear.has(k))return {reason:'enemy near route',...routeNear.get(k),zoneId,cell:[x,y]};
+		}
+		return null;
+	}
     passable(x,y,group=[],targetZone=0,graph=null)
     {
         if(!this.inside(x,y)||graph&&graph.areaZone?.[this.key(x,y)]===targetZone)return false;
@@ -38,13 +101,13 @@ class AIAssemblyPlanner
         for(const e of Entity.getEntitiesAtMap(x,y)||[])
             if(e.config?.name==='fire'||e.features?.entryDamage)return false;
         const occupant=getUnitAtMap(x,y);
-        return !occupant||occupant.died||occupant.player===this.ai.player;
+        return !occupant||occupant.died||occupant.player===this.ai.player||!this.ai.isUnitKnown(occupant);
     }
-    area(center,radius,group,targetZone,graph,wizards=[],diagnostic=null)
+    area(center,radius,group,targetZone,graph,wizards=[],diagnostic=null,safety=null)
     {
         const [cx,cy]=center;
         const reject=reason=>{if(diagnostic)diagnostic.reason=reason;return null;};
-        if(!this.safe(cx,cy,wizards))return reject('unsafe center');
+        if(!this.safe(cx,cy,wizards,safety)){if(diagnostic&&safety)diagnostic.unsafe=this.unsafeCell(cx,cy,safety);return reject('unsafe center');}
         if(!this.passable(cx,cy,group,targetZone,graph))return reject('blocked center');
         const queue=[[cx,cy,0]],seen=new Set([this.key(cx,cy)]),cells=[];
         for(let i=0;i<queue.length;i++)
@@ -54,7 +117,7 @@ class AIAssemblyPlanner
             for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]])
             {
                 const nx=x+dx,ny=y+dy,k=this.key(nx,ny);
-                if(seen.has(k)||!this.safe(nx,ny,wizards)||!this.passable(nx,ny,group,targetZone,graph))continue;
+                if(seen.has(k)||!this.safe(nx,ny,wizards,safety)||!this.passable(nx,ny,group,targetZone,graph))continue;
                 seen.add(k);queue.push([nx,ny,d+1]);
             }
         }
@@ -81,9 +144,9 @@ class AIAssemblyPlanner
     }
     // Physical strategic route ignoring temporary friendly-unit occupancy. All
     // steps nevertheless use the SAME movement policy and A* as normal MOVE_TO.
-    path(unit,to)
+    path(unit,to,start=[unit.mapX,unit.mapY])
     {
-        return AIPathfinder.findPath(unit,[unit.mapX,unit.mapY],to,{
+        return AIPathfinder.findPath(unit,start,to,{
             canEnter:(x,y)=>wallsLayer.getTileAt(x,y)?.properties?.collides!==true,
             occupantAt:()=>null
         });
@@ -104,13 +167,14 @@ class AIAssemblyPlanner
             // tile alone is not sufficient when a locked wall blocks the entry.
             const info={entrance:entrancePos,outside:outsidePos,previousZone:fromTarget?edge.to:edge.from};
             if(diagnostics)diagnostics.push(info);
-            if(group.some(u=>!this.path(u,entrancePos))){info.reason='entrance unreachable';continue;}
+            const entrancePaths=group.map(u=>this.path(u,entrancePos));
+            if(entrancePaths.some(p=>!p)){info.reason='entrance unreachable';continue;}
             const paths=group.map(u=>this.path(u,outsidePos));
             if(paths.some(p=>!p)){info.reason='outside unreachable';continue;}
             info.cost=paths.reduce((a,p)=>a+p.cost,0);
             info.paths=paths.map((p,i)=>({unitId:group[i].id,cost:p.cost,cells:p.cells.length}));
             approaches.push({entrance:entrancePos,outside:outsidePos,previousZone:fromTarget?edge.to:edge.from,
-                paths,cost:info.cost,info});
+                paths,entrancePaths,cost:info.cost,info});
         }
         approaches.sort((a,b)=>a.cost-b.cost);
         approaches.forEach((a,i)=>{a.info.rank=i+1;});
@@ -135,36 +199,92 @@ class AIAssemblyPlanner
         return Math.ceil(cost/Math.max(1,unit.config?.features?.move||1));
     }
     reachable(group,area){return group.every(u=>Number.isFinite(this.eta(u,area)));}
-    select(group,goal,graph,turn,wizards=this.wizardPositions(goal,graph))
+	// The same nearest-source distance map as ETA selects one ordinary route
+	// to the mask. Only this route is checked; no safety-biased A* is run.
+	pathToArea(unit,area)
+	{
+		const sources=area.cells.map(k=>this.xy(k)).filter(([x,y])=>!AICellPolicy.assess(unit,x,y).blocked);
+		if(!sources.length)return null;
+		if(typeof this.ai.getMultiSourceDistanceMap==='function')
+		{
+			const d=this.ai.getMultiSourceDistanceMap(unit,sources,{reverse:true,onUnit:()=>true});
+			const target=sources[d.nearestSource?.[unit.mapY]?.[unit.mapX]];
+			return target?this.path(unit,target):null;
+		}
+		let best=null;
+		for(const target of sources){const p=this.path(unit,target);if(p&&(!best||p.cost<best.cost))best=p;}
+		return best;
+	}
+	areaRouteIssue(unit,area,safety)
+	{
+		const p=this.pathToArea(unit,area),issue=this.unsafeRoute(p,safety);
+		if(issue)return issue;
+		// A room candidate can be off the reference route. Its exit must also
+		// be viable, without traversing a different hostile room.
+		const start=p.cells.at(-1)||[unit.mapX,unit.mapY];
+		return area.approachEntrance?this.unsafeRoute(this.path(unit,area.approachEntrance,start),safety,true):null;
+	}
+	strength(group){return group.reduce((n,u)=>n+Math.max(0,AICombatValue.unitValue(u)),0);}
+    select(group,goal,graph,turn,wizards=this.wizardPositions(goal,graph),allowUnderstrength=false)
     {
-        const selection={turn,minWizardDistance:this.config.assemblyMinWizardDistance,wizards,
-            approaches:[],candidates:[],result:null};
-        const approaches=this.approach(group,goal,graph,selection.approaches);
-        const test=(center,entry,mode,route)=>{
-            const diagnostic={center,entrance:entry.entrance,mode};selection.candidates.push(diagnostic);
-            const area=this.area(center,this.config.assemblyRadius,group,goal.zoneId,graph,wizards,diagnostic);
-            if(!area)return null;
-            const etas=group.map(u=>({unitId:u.id,eta:this.eta(u,area)}));
-            diagnostic.etas=etas.map(e=>({...e,eta:Number.isFinite(e.eta)?e.eta:null}));
-            if(etas.some(e=>!Number.isFinite(e.eta))){diagnostic.reason='unreachable assembly';return null;}
-            diagnostic.reason='selected';selection.result='selected';
-            return {...area,approachEntrance:entry.entrance,route,selectedTurn:turn,safetyWizards:wizards,selection};
-        };
+		const safety=this.safety(goal,graph,wizards),required=goal.required??this.strength(group);
+        const selection={turn,minWizardDistance:this.config.assemblyMinWizardDistance,
+			minEnemyDistance:this.config.assemblyMinEnemyDistance,wizards,hostileZones:[...safety.hostile.keys()],
+            approaches:[],candidates:[],excluded:[],requiredStrength:required,result:null};
+        const approaches=group.length?this.approach(group,goal,graph,selection.approaches):[];
+		const fail=(reason,unsafe=true)=>{selection.result=reason;return {unreachable:!unsafe,unsafe,area:null,selection};};
+		const prune=(members,issue,stage)=>members.filter(u=>{
+			const problem=issue(u);if(!problem)return true;
+			selection.excluded.push({memberId:u.id,strength:this.strength([u]),stage,...problem});return false;
+		});
+		const enough=members=>{
+			selection.safeStrength=this.strength(members);selection.memberIds=members.map(u=>u.id);
+			return members.length>0&&(selection.safeStrength>=required||allowUnderstrength&&members.length===group.length);
+		};
+		const direct=members=>{
+			const target=[goal.x,goal.y],paths=members.map(u=>this.path(u,target));
+			if(paths.some(p=>!p))return fail('objective unreachable',false);
+			members=prune(members,u=>this.unsafeRoute(paths[members.indexOf(u)],safety,true),'direct route');
+			if(!enough(members))return fail('insufficient safe force on direct route');
+			selection.result='no suitable assembly; direct ready check';
+			return {unreachable:false,area:null,memberIds:selection.memberIds,selection};
+		};
         if(!approaches.length)
         {
-            // A one-zone map (or an army already inside the objective room)
-            // needs no entrance: attack directly if a geometric path exists.
-            const target=[goal.x,goal.y];
-            const unreachable=!group.length||!group.every(u=>this.path(u,target));
-            selection.result=unreachable?'objective unreachable':'no approach; direct ready check';
-            return {unreachable,area:null,selection};
+			if(group.length&&(graph.zones.length===1||group.every(u=>graph.areaZone?.[this.key(u.mapX,u.mapY)]===goal.zoneId)))return direct(group);
+			return fail('objective approach unreachable',false);
         }
         for(const entry of approaches)
         {
             entry.info.considered=true;
-            // Prefer the previous (adjacent) topology zone, close to the gate.
-            const previousZone=entry.previousZone;
-            const candidates=[];
+			selection.excluded=[];
+			let members=prune(group,u=>{
+				const i=group.indexOf(u);
+				return this.unsafeRoute(entry.paths[i],safety)||this.unsafeRoute(entry.entrancePaths[i],safety,true);
+			},'approach');
+			if(!enough(members))return fail('insufficient safe force on approach');
+			const reference=members.reduce((a,u)=>entry.paths[group.indexOf(u)].cells.length>entry.paths[group.indexOf(a)].cells.length?u:a);
+			const route=entry.paths[group.indexOf(reference)].cells;
+			selection.referenceUnitId=reference.id;
+			const isSafeCenter=([x,y])=>this.safe(x,y,wizards,safety)&&this.passable(x,y,members,goal.zoneId,graph);
+			const hasSafeCell=route.some(isSafeCenter)||members.some(u=>isSafeCenter([u.mapX,u.mapY]));
+			let safetyBlocked=false;
+			const test=(center,mode)=>{
+				const diagnostic={center,entrance:entry.entrance,mode};selection.candidates.push(diagnostic);
+				const area=this.area(center,this.config.assemblyRadius,members,goal.zoneId,graph,wizards,diagnostic,safety);
+				if(!area)
+				{
+					// Distinguish a safety rejection from a purely narrow corridor.
+					if(!safetyBlocked&&this.area(center,this.config.assemblyRadius,members,goal.zoneId,graph))
+					{diagnostic.safetyLimited=true;safetyBlocked=true;}
+					return null;
+				}
+				const etas=members.map(u=>({unitId:u.id,eta:this.eta(u,area)}));
+				diagnostic.etas=etas.map(e=>({...e,eta:Number.isFinite(e.eta)?e.eta:null}));
+				if(etas.some(e=>!Number.isFinite(e.eta))){diagnostic.reason='unreachable assembly';return null;}
+				diagnostic.reason='selected';return {...area,approachEntrance:entry.entrance,route,selectedTurn:turn,safetyWizards:wizards};
+			};
+            const previousZone=entry.previousZone,candidates=[];
             for(let y=Math.max(0,entry.outside[1]-this.config.maxZoneAssemblyDistance);
                 y<=Math.min(map.height-1,entry.outside[1]+this.config.maxZoneAssemblyDistance);y++)
                 for(let x=Math.max(0,entry.outside[0]-this.config.maxZoneAssemblyDistance);
@@ -175,23 +295,23 @@ class AIAssemblyPlanner
                     if(d<=this.config.maxZoneAssemblyDistance)candidates.push({x,y,d});
                 }
             candidates.sort((a,b)=>a.d-b.d);
-            for(const {x,y} of candidates)
-            {
-                const area=test([x,y],entry,'adjacent zone',entry.paths[0]?.cells||[]);
-                if(area)return area;
-            }
-            // Search backward from the attack entrance along the available
-            // actual routes. No fixed stop distance, narrow corridors rejected.
-            const route=entry.paths.reduce((a,p)=>p.cells.length>a.length?p.cells:a,[]);
-            const stops=[...route].reverse();
-            for(let i=0;i<stops.length;i++)
-            {
-                const center=stops[i];
-                const area=test(center,entry,'route',route);
-                if(area)return area;
-            }
+			let area=null;
+            for(const {x,y} of candidates){area=test([x,y],'adjacent zone');if(area)break;}
+			if(!area)for(const center of [...route].reverse()){area=test(center,'route');if(area)break;}
+			if(area)
+			{
+				members=prune(members,u=>this.areaRouteIssue(u,area,safety),'assembly route');
+				if(!enough(members))return fail('insufficient safe force to assembly');
+				area.required=members.length+Math.max(this.config.assemblyFreeCells,Math.ceil(members.length*this.config.assemblyFreeRatio));
+				// Keep the original search route in diagnostics; the exported route belongs to a retained member.
+				area.route=members.map(u=>entry.paths[group.indexOf(u)].cells).reduce((a,p)=>p.length>a.length?p:a,[]);
+				selection.result='selected';return {...area,memberIds:selection.memberIds,selection};
+			}
+			if(safetyBlocked||!hasSafeCell)return fail('no safe assembly');
+			// Only geometry can justify falling back to another existing approach.
+			// A safety failure above always ends the operation immediately.
+			if(entry===approaches.at(-1))return direct(members);
         }
-        selection.result='no suitable assembly; direct ready check';
-        return {unreachable:false,area:null,selection};
+		return fail('no safe assembly');
     }
 }

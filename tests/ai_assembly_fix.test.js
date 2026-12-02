@@ -22,7 +22,7 @@ const areaZone=new Int32Array(W*H),cellZone=new Int32Array(W*H);
 for(let y=1;y<=10;y++)for(let x=1;x<=9;x++)areaZone[index(x,y)]=1;
 for(let y=1;y<=10;y++)for(let x=20;x<=28;x++)areaZone[index(x,y)]=2;
 for(let y=0;y<H;y++)for(let x=0;x<W;x++)cellZone[index(x,y)]=areaZone[index(x,y)]|| (x<20?1:2);
-const graph={width:W,height:H,areaZone,cellZone,
+const graph={width:W,height:H,mode:'generated',areaZone,cellZone,
     zones:[{id:1,x:5,y:5,area:90},{id:2,x:24,y:5,area:90}],
     connections:[{id:1,from:1,to:2,gateA:{x:9,y:5},gateB:{x:20,y:5},length:12,path:[]}],adjacency:[[],[1],[1]]};
 const context=vm.createContext({console,map,wallsLayer,Entity,players,units:all,getUnitAtMap,
@@ -95,7 +95,10 @@ assert.equal(capWithWizard.center[0],15);
 // Own wizard or unknown enemy must not introduce omniscient standoff.
 theirWizard.mapX=2;theirWizard.mapY=2;
 let cap=helper.select(group,capture,graph,2);
-assert.equal(cap.center[0],23,'ordinary capture stages by entrance');assert.equal(cap.safetyWizards.length,0);
+assert.equal(cap.unsafe,true,'ordinary capture cannot stage through a different wizard room');
+ai.isUnitKnown=u=>u!==theirWizard&&!u.died;
+cap=helper.select(group,capture,graph,2);
+assert.equal(cap.center[0],23,'ordinary capture with no known nearby enemy stages by entrance');assert.equal(cap.safetyWizards.length,0);
 theirWizard.mapX=27;theirWizard.mapY=5;
 ai.isUnitKnown=u=>u!==theirWizard&&!u.died;
 cap=helper.select(group,capture,graph,2);assert.equal(cap.center[0],23);assert.equal(cap.safetyWizards.length,0);
@@ -106,15 +109,18 @@ result=helper.select(group,attack,graph,3);checkMask(result);
 assert.equal(result.center[0],15);assert.equal(result.selection.candidates.at(-1).mode,'route');
 assert.equal(result.selection.candidates[0].center[0],23,'no fixed 12-step retreat from gate');
 theirWizard.mapX=2;theirWizard.mapY=2;
+ai.isUnitKnown=u=>u!==theirWizard&&!u.died;
 cap=helper.select(group,capture,graph,3);assert.equal(cap.center[0],23);
+ai.isUnitKnown=u=>!u.died;
 assert.equal(cap.selection.candidates.at(-1).mode,'route');
-// No safe assembly still uses direct READY CHECK; no bogus empty assembly.
+// Safety failure must never bypass the assembly check.
 theirWizard.mapX=24;theirWizard.mapY=5;
 const impossible=new AIAssemblyPlanner(ai,{...config,assemblyMinWizardDistance:99});
 const none=impossible.select(group,attack,graph,4);assert.equal(none.area,null);assert.equal(none.unreachable,false);
-assert.equal(none.selection.result,'no suitable assembly; direct ready check');
-const noEdges={...graph,connections:[]};
-assert.equal(helper.select(group,attack,noEdges,4).area,null,'one-zone fallback has explicit null area');
+assert.equal(none.unsafe,true);assert.equal(none.selection.result,'no safe assembly');
+const noEdges={...graph,zones:[graph.zones[1]],connections:[]};
+const direct=helper.select(group,attack,noEdges,4);
+assert.equal(direct.area,null,'one-zone fallback has explicit null area');assert.equal(direct.unreachable,false);assert(!direct.unsafe);
 // Same-zone relocation: recompute unsafe mask without changing roster/deadlines.
 for(let y=1;y<=10;y++)for(let x=1;x<24;x++)areaZone[index(x,y)]=1;
 theirWizard.mapX=28;theirWizard.mapY=5;
@@ -130,8 +136,9 @@ assert.equal(state.phase,'ASSEMBLING');checkMask(state.assembly);assert.equal(st
 assert.equal(state.assemblySelection.reason,'wizard too close');assert.deepEqual(Array.from(state.initialGroup),roster);
 assert.equal(state.assemblyDeadline,13);assert.equal(state.assemblyHardDeadline,20);assert.equal(state.assemblyExtensionUsed,true);
 // A wizard entering a capture objective activates the same safety rule.
-theirWizard.mapX=2;theirWizard.mapY=2;
+theirWizard.mapX=2;theirWizard.mapY=2;ai.isUnitKnown=u=>u!==theirWizard&&!u.died;
 const ordinary=helper.select([u1,u2,u3],capture,graph,7);assert.equal(ordinary.center[0],23);
+ai.isUnitKnown=u=>!u.died;
 const captureState={...state,key:capture.key,type:capture.type,assembly:ordinary,phase:'ASSEMBLING',targetId:null,
     assemblyStartTurn:7,assemblyDeadline:15,assemblyHardDeadline:22,reinforcementWaitUsed:false};
 theirWizard.mapX=24;theirWizard.mapY=5;planner.turn=8;
