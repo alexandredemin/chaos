@@ -1,0 +1,38 @@
+# Игровые объекты и контракты
+
+## Gameplay model: Unit, Entity, Ability, Spell
+
+| Файл | Классы и роль |
+|---|---|
+| `configs.js` | `unitConfigs`, `entityConfigs`, `spellConfigs`, `itemConfigs`, конфигурации abilities; базовые значения, sprite/animation, cost и признаки иммунитета. Центральный источник характеристик |
+| `baseunit.js` | `BaseUnit`: Phaser объект, `setMapPosition`, `setPositionFromMap`, позиционирование/глубина. Координаты mapX/mapY — клетки; экранные/world — другая система |
+| `unit.js` | `Unit extends BaseUnit`: `serialize/deserialize`, `moveTo`, `stepTo`, `canStepTo`, `atackTo`, `canAtackTo`, `processEntityStepOut`, `processBeforeEntityStepIn`, `processEntityStepIn`, `endStep`, `getCurrentFeatures`, `recover`, `addState/removeState`, `startAbility/endAbility/stopAbility`, `die/onCallback`, inventory |
+| `abilities.js` | `UnitAbility`, `ConjureAbility`, `FireAbility`, `GasAbility`, `WebAbility`, `JumpAbility`, `SearchAbility`, `UseAbility`, `PickUpAbility`, `InventoryAbility`; `start/stop/setTarget/setPlace`; действие, расход ресурсов, async completion |
+| `spell.js` | `Spell`, `SummonSpell`, `SelfSpell`, `UnitSpell`, `EntitySpell`, `AtackSpell`, `AtackPlaceSpell`; выбор/валидация цели, cast, success/failure callback, призыв |
+| `unitstate.js` | `UnitState`, `InfectedState`, `GiganticState`, `StrengthState`, `DefenseState`, `SpeedState`, `InvisibleState`; эффекты, восстановление, runtime модификации, сериализация |
+| `features.js` | `AtackFeature`, `InfectiousAtack` — дополнительные механизмы атаки |
+| `entity.js` | `Entity`, `WebEntity`, `FireEntity`, `GlueBlobEntity`, `PentagramEntity`, `FrogEntity`, `DoorEntity`, `MonsterGeneratorEntity`, `MushroomEntity`; `evaluateStep`, `canStepOn` (где определён), `onBeforeStepIn/onStepIn/onStepOut`, `makeMove`, `canUse/use`, `getEntitiesAtMap`, serialize |
+| `entityfeatures.js` | `LockSystem`, `OpenableSystem`, `HiddenSystem`, `playEntityVisualTransition`; reusable lock/open/hidden states |
+| `item.js` | `Item`, `ItemEntity`, `ContainerEntity`, `createItemData`, ground stack, inventory, открытие и spill, spawn из контейнеров |
+| `spawner.js` | `MonsterSpawner.spawn/createSpawnBatch/getAvailableSpawnCells`, independent faction creation, AI behavior config |
+| `spawneffects.js` | `MonsterSpawnAnimator`: визуальное появление группы |
+| `animation.js` | `LossesAnimationManager`, `HitAnimation`, `DamageAnimation`, `DisappearanceAnimation`, `PortalAnimation`, `ThrowSpellAnimation`, `FireballAnimation`, `GasAnimation`, `LightningAnimation`, `JumpAnimation` |
+
+Важные контракты:
+
+- `Unit.features` хранит runtime state, в т.ч. items. `getCurrentFeatures()` учитывает действующие эффекты. Не менять base config при действиях. Inventory обычно сериализуется как `{configName,params}`; пользоваться методами Unit/Item, а не копировать случайные поля вручную.
+- `Unit.stepTo` -> exit hooks старой клетки -> pre-entry новой -> физический шаг -> entry hooks -> callback. Door может автоматически открыться перед шагом; Web/Glue замедляют движение, Fire наносит entry damage, состояния/предметы влияют на игровые ресурсы. AI cost должен соответствовать этой семантике.
+- Игровая `canStepTo/canStepOn` и AI `AICellPolicy.assess` — не одно и то же. AI может отказаться от опасной клетки, которую человек вправе посетить. Сохранять игровой контракт, а не запрещать Web физически ради guard slot.
+- `SummonSpell` выбирает `selectFreeAdjacentPlaces(wizard.mapX,wizard.mapY)`, фильтрует `canSummonAt`; при отсутствии места не призывает, `stop(false)`. AI `selectSummonPlace` выбирает случайный элемент допустимого списка. В текущей версии нет гарантированного резерва клеток или специального summon yield. Нельзя считать, что просто отсутствие стены означает место для призыва: важны сущности и проверки конкретного заклинания.
+- `AIControl.stepWizard()` отличается от `stepUnit()` для обычных бойцов: отдельная политика plannedSpell, случайный выбор summon среди доступных с проверкой mana/upkeep, pentagram и т.д. Не подключать к strategic allocator автоматически без обсуждения. При анализе отсутствия призыва проверять mana, AP, запас заклинаний, `spellFailed`, plannedSpell, upkeep/expectedIncome, `canSummonAt`.
+- Runtime анимация не является доказательством выполнения логического действия. Любой success/failure path обязан завершать соответствующий async lock/callback ровно один раз; избегать двойного `pass()` и потерянного callback.
+
+### Locks, containers, hidden passages
+
+Логика объектов строится на reusable features. `features.lock` содержит, в частности, locked/type/keyId/consumeKey (сверять config). `LockSystem.getLock/isLocked/findKey/canUnlock/prepareUnlock/commitUnlock` — общий слой дверей и контейнеров; `unlockByScenario` предусмотрен для событийного управления. `OpenableSystem` определяет closeMode и автоматическое закрытие. Ключ — предмет с идентификатором, а не отдельная дверь под каждый key. Закрытая дверь блокирует LOS, locked без ключа может вернуть `evaluateStep=false`, что делает маршрут недоступным для AI.
+
+Контейнеры: low chest может быть проходим, wardrobe — блокировать. `ContainerEntity.processFirstOpen()` — одноразовое содержимое/spill/монстры, не смешивать с универсальным unlock. `prepareFirstOpenMonsterSpawn/spawnPreparedMonsters` и `MonsterSpawner` обрабатывают спавн. `getGroundItemEntityAtMap` и ground-stack — источник предметов на клетке.
+
+`HiddenSystem` реализован; `SearchAbility` раскрывает скрытые сущности по searchPower/difficulty и допустимым клеткам. Скрытый дверной проём визуально и по коллизии соответствует стене до reveal. `DoorEntity.syncHiddenTilePatch/onHiddenRevealed` и `MapVisualSystem.applyPatch` обновляют wall/top/overlay, не только sprite.visible. Gameplay hidden и Fog of War/invisible — разные вещи. Debug overlay скрытых дверей не должен предоставлять AI скрытое знание. Ранее пользователь подтвердил, что скрытые двери работают.
+
+См. [решения](../decisions/GAMEPLAY.md) и [инварианты](../development/INVARIANTS.md).

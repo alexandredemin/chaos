@@ -1,0 +1,47 @@
+# Проверка и поставка
+
+Работа с текущей версией из корня с `index.html`. Локальный HTTP server, не `file://`. Перед изменениями сохранить baseline. Проверять код, не только summaries. Node fixtures используют production классы с mock game/DOM; не заменяют браузерный тест.
+
+```powershell
+Get-ChildItem tests\*.test.js | ForEach-Object {
+    node $_.FullName
+    if ($LASTEXITCODE -ne 0) { throw 'Test failed' }
+}
+```
+
+| Suite в базе 0beaa29 | Покрытие |
+|---|---|
+| `ai_assault_lifecycle.test.js` | lifecycle, roster, arrival, orders |
+| `ai_assault_ready.test.js` | live defenders, readiness, bounded wait |
+| `ai_assembly_fix.test.js` | standoff inclusive12, mask/capacity, fallback, relocation |
+| `ai_graph_allocation_assembly.test.js` | exact delta/математические инварианты, timeout rescue, conflicts, ETA/WAIT/save |
+| `ai_safe_assembly.test.js` | wizard/ordinary safety, exclusion, route checks, unsafe vs geometric fallback |
+| `ai_strategy_monitor.test.js` | per-player, overlay modes/hotkeys, F8 isolation, snapshot, cleanup |
+| `ai_trace_events.test.js` | channels/off/cap/checkpoints, реальные hooks в mock, export/lifecycle |
+
+Ранние README упоминали отдельные `ai_graph_s1.test.js`, `ai_strategic_planner.test.js` и tests pathfinding/cell policy; этих файлов в актуальной базе нет, не заявлять их запуск. При изменении shared AI добавлять targeted fixtures для Web/Glue/immunity, occupied diagnostic goal, locked doors, Traffic chains, macro-MOVE, unseen enemy, callback/F7 и defensive slots. Не подгонять тест под неправильную политику.
+
+Ручная проверка: F6/F7/F8 для plan/action/матриц, F9 для strategy, trace только нужных каналов на короткий эпизод. Snapshot не history. При stale JS Ctrl+F5 или Disable cache. Для S1.4 console check:
+
+```js
+console.table({captureWizardStrength:AI_GRAPH_S1_CONFIG.captureWizardStrength,
+    assemblyMinWizardDistance:AI_GRAPH_S1_CONFIG.assemblyMinWizardDistance,
+    assemblyMinEnemyDistance:AI_GRAPH_S1_CONFIG.assemblyMinEnemyDistance,
+    unsafeAssemblyCooldownTurns:AI_GRAPH_S1_CONFIG.unsafeAssemblyCooldownTurns});
+```
+
+Ожидается 4/12/5/3. Тесты T1/T2 при реализации: safe pause, resume, cleanup, paired states, error/draw distinction, normal save untouched. См. ROADMAP.
+
+## Patch workflow
+
+1. Проверить актуальный ZIP, preserve EOL/encoding (Windows CRLF), baseline copy; `git diff --check`. Не включать `.git` и IDE. Для CRLF при проверке whitespace учитывать `core.whitespace=cr-at-eol`.
+2. Узкий patch, targeted test, `node --check` для изменённых JS и все фактически существующие suites. При возможности real snapshot fixture и browser smoke. Docs-only patch: проверить ссылки, diff scope и применимость; тесты кода не доказывают содержание документации.
+3. Создать `git diff --binary` (новые файлы `git add -N` или staged diff), проверить `git apply --check` на отдельной чистой копии той же базы, применить и повторить проверки. Не использовать ignore-whitespace для маскировки другой базы.
+4. Выдать `.patch`, ZIP изменённых файлов с путями, точные удаления и README_INSTALL. Полный ZIP без `.git` только при необходимости. Из корня:
+
+```powershell
+git apply --check C:/path/to/chaos_fix.patch
+git apply C:/path/to/chaos_fix.patch
+```
+
+5. Сообщить изменения, причины, тесты, ограничения/несогласованные решения; после JS изменений Ctrl+F5. Обновить соответствующие docs вместе с кодом, не все подряд.

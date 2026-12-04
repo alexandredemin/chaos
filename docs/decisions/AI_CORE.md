@@ -1,0 +1,11 @@
+# Решения — общее AI
+
+- **CORE-D001 (ACCEPTED, реализовано)**: стратегический registry per-player и Order Model v2. ENGAGE объединяет attack/intercept/cleanup через reason; MOVE_TO, GUARD, HOLD отдельные semantics. Одна тактика для всех стратегий; Legacy control policy не менять. Независимые существа имеют свою behavior policy.
+- **CORE-D002 (ACCEPTED, реализовано)**: directed traversal cost, Web/Glue оплачиваются на выходе; risk отдельно на входе. Reverse Dijkstra считает стоимость к цели, A* общий. Diagnostic occupied terminal goal exception не применяется в runtime. Frontier escape сохраняет возможность физического шага даже при превышении weighted budget; не hardcode Web.
+- **CORE-D003 (ACCEPTED, реализовано)**: Beam Search текущего хода выполняет только первое действие; macro-MOVE до endpoint, а не replan каждый tile (ранее oscillation). Сохранять полезный одиночный progressing candidate; root/HOLD допустим, чистые move cycles отбрасываются. Не мутировать реальные ресурсы в hypothetical search.
+- **CORE-D004 (ACCEPTED, реализовано)**: Traffic yield/chain как координация, не движение через союзника. Muddy #31/#36 в коридоре выявили проблему единственного MOVE candidate и отсутствия yield; fallback после HOLD, не замена нормального полезного action. F7 — одно тактическое действие, не штатный scheduler.
+- **CORE-D005 (ACCEPTED, реализовано)**: случайный PATROL заменён GUARD формацией. Diverse slots, regret-greedy assignment, pressure сдвигает formation к bodyguard. Снижать proximity falloff, не базу, чтобы near-best selection не ломался. HOLD — отдельная геометрия входов и контроля территории, общий selection kernel, не общий score. Граница HOLD — responsibility, не movement wall.
+- **CORE-D006 (PROPOSED, не реализовано)**: единый predicate пригодности постоянного defensive slot отдельно от traversal; Web/Glue для неиммунных запрещать как slot, но не как movement. Перепроверка cached slots и fallback. Общий bugfix для Legacy и Graph, см. AI-042.
+- **CORE-D007 (PROPOSED, не реализовано)**: сохранять до двух legal summon cells в обычной GUARD formation, emergency override; не ограничивать число GUARD и не запрещать transit. Необходимы обсуждение occupancy/evacuation и невозможных случаев, см. AI-043.
+
+Детали реализации: [AI_CORE](../architecture/AI_CORE.md), [AI_LEGACY](../architecture/AI_LEGACY.md).

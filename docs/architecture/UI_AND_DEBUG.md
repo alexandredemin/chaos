@@ -1,0 +1,42 @@
+# UI и диагностика
+
+UI:
+- `ui.js`: `Menu`/`MenuItem` (BitmapText с циклическим выбором), `ScrollMsg`, `PickUpPanel`, `InventoryPanel`, `RangeRenderer`, `PlaceSelector`, `Arrow`, `FogLayer`, `DebugOverlay`.
+- `bottombar.js`: `BottomBar`, `UIButton`, `UIButtonRow`, `SelectedUnitInfoPanel`, обновление доступных действий и характеристик.
+- `magicbook.js`: `MagicBook`, отображение заклинаний, выбор spell.
+- `index.html`: выбор юнита/клетки/сущностей, `selectAdjacentPlaces`, `selectFreeAdjacentPlaces`, `checkLineOfSight`, `selectOnLineOfSight`, `selectPlacesOnLineOfSight`, `computeFOV`, `updateFog`, `checkUnitVisibility`, `canSeeInvisibleUnit`, `resize`. Не менять visibility для обычного человека при debug.
+- Диагностика F6/F7/F8 и F9 — отдельный слой, — см. ниже. Overlay может быть активен при закрытой панели. F10 и Developer Mode F2 — согласованный проект T1/T2, в этой базе не реализованы.
+
+## Диагностический инструментарий
+
+### AITest (F6/F7/F8)
+
+- F6 PLAN ONLY: расчёт plan, print breakdown, без исполнения действия.
+- F7 AI STEP: одно тактическое действие; макродвижение до endpoint или abort, специальная single-step session (`finishAITestSingleStep`), не запускает обычный turn scheduler.
+- F8 menu: выбрать debugUnit (любой подходящий unit, не путать с обычным selectedUnit), override order/profile/target/fixed position, clear override/use current. `getEffectiveState` возвращает override либо current game state; normal AI step также использует override. GAME и TEST показываются отдельно.
+- Категории Orders, Strategy, Pathfinding, Map geometry, Guard, Hold, Danger, Engage, Move To; конкретный набор проверять в `renderMenu`. Goal distance/progress, attack/fire/gas/composite, danger breakdown; GuardScore, proximity/interception/fire/jump shield/congestion/pressure/path; HOLD geometry/control/exposure/directions/slot/focus; MOVE_TO waypoints; A* vs Dijkstra / diagnostic terminal goal; raw watershed, clearance, graph edges/zones. Overlay `*` — assignment slot, не глобальный максимум. При недостижимости показывать причину, а не пустую линию как успех.
+- F8 Strategy может сменить AI per-player, max active goals, показать выбранные цели; F9 удобнее для наблюдения нескольких wizard. `exportGameDiagnostics` -> `chaos-ai-debug-v1` (current gameSave, units, selectedUnit, selectedPlayer, strategyPlayers, graph, details). Snapshot — состояние на данный момент + сохранённые recent operation events, **не хронология всех ходов**. F8 может вычислять диагностические матрицы/plan; F9 экспорт не должен запускать tactical planning.
+
+### Strategy Monitor F9 (S1.2 + S1.3)
+
+`AIStrategyView`: planner/graph/fighters/orders, reports/goals, graphDiagnostics/playerDiagnostics. `AIStrategyOverlay` renderer; `AIStrategyMonitor.attach/detach/open/close/setMode/select/cycle/changePlanner/updateRows/tick`. Отдельная DOM панель для всех живых computer wizards; выбор Legacy/Graph, max goals, цель/phase/value/required/assigned/readiness, arrival/live vs last READY CHECK, сборная mask и route, time/deadline/decision, список участников. Legacy — настоящие приказы, не придуманные Graph goals.
+
+Режимы Overlay: Off, Manual (выбранный AI), Auto follow (следовать за ходом computer, скрываться на human/independent turn). F9/X скрывает панель, **overlay остаётся**, пока пользователь его явно не отключит; hidden refresh отдельно throttled ~200ms и на turn events. F8/F9 стратегические overlays взаимоисключающие, тактические overlays F8 не выключать. Hotkeys `[`/`]` переключают living computer wizard, физические `BracketLeft/BracketRight` должны работать и при русской раскладке. Hidden+Off не реагирует, hidden+Manual переключает; Auto при явном bracket переходит Manual (предыдущее решение). Закрытие панели снимает фокус с её form controls; не перехватывать editing inputs, ctrl/alt/meta, repeats. UI не должен влиять на стратегическое planning.
+
+### AI Trace Recorder S1.3
+
+Опциональные чекбоксы F9 (все OFF по умолчанию, global game, не только текущий wizard):
+
+| Channel | Что записывает |
+|---|---|
+| Strategy | `strategy_start`/`strategy_decision` по planningId, observed enemies/friendly/strategy/config, portfolio candidates и оценки, greedy assignments и rejected pairs, state/operation/assembly, reserved, order changes; Legacy attack candidates |
+| Tactics | chosen plan и первый action с decisionId, profile/order/goal/resources/score/no progress, dispatch attempt/reject, wizard spell choice, Traffic requests/replies/steps, F7 labeled |
+| Events | фактические ScenarioEvents: движение/смерти/раунды/ходы, атаки/спеллы и HP, doors/containers/items, summon/spawn, hidden reveal, web, buffs/status/infection/fire damage и т.д. |
+
+Когда всё OFF — никаких новых recorder snapshots/serialization/buffer growth/subscription. Существующая latest decision диагностика остаётся. `AITraceRecorder.enabled(channel)` gating до построения дорогого payload. Не собирать весь beam tree/matrix на каждый action. `snapshot`/checkpoint при первом включении/возобновлении, каждые 5 round ends, active export, победа; plain game-save-compatible state и actual map даже handmade, не писать localStorage. При включённом одном канале checkpoint всё равно пишется. Остановка всех каналов сохраняет прошлую историю и отмечает gap; Clear history останавливает и очищает с подтверждением. Recording не ретроактивна. На victory/scene shutdown запись останавливается; buffer можно экспортировать, новую игру не смешивать со старой записью без clear. Browser reload теряет trace.
+
+Формат `chaos-ai-trace-v1`: header startedAt/exportedAt/flags/stopReason/recordCount/recordBytes/limitBytes, `records` со `{seq,type,time,round,activePlayer,data}`. Entries сериализуются, не хранят live refs. Cap 32 MiB на сериализованные записи + разделители, не на реальный heap (экспорт временно требует больше памяти). При лимите stop + предупреждение, предыдущие данные сохраняются. Dispatch attempt != successful action; lethal combat calculation != `unit_died`. Generic и specific events могут относиться к одному действию. Нет гарантии deterministic replay, не логируются все RNG draws и все внутренние эвристики. Full checkpoints содержат больше данных мира, чем доступны AI; стратегические observed inputs отдельно. Использовать seq/IDs/operation key/planningId/decisionId для сопоставления.
+
+F9 Export snapshot, как F8, вызывает saveGame() и обновляет обычный localStorage save; trace checkpoints этого не делают. Для восстановления причин поведения предпочтителен trace, а не только snapshot.
+
+См. [TESTING](../development/TESTING.md).
