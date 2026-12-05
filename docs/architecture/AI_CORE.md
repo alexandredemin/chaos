@@ -44,7 +44,7 @@ Player.startTurn / AIControl.startTurn
 | `aistrategicplanner.js` | AIStrategicPlannerRegistry.register/create/list/has |
 | `ailegacystrategicplanner.js` | AILegacyStrategicPlanner.plan — контрольный алгоритм |
 | `aigraphstrategicplanner.js` | GraphStrategicPlanner — topology, goal candidates, portfolio, allocation, operation lifecycle |
-| `aiassemblyplanner.js` | AIAssemblyPlanner: approaches, staging area, ETA, безопасность (S1.4) |
+| `aiassemblyplanner.js` | AIAssemblyPlanner: approaches, initial gathering, staged regrouping, ETA, безопасность |
 | `aistrategicgeometry.js` | AIStrategicGeometry: EDT, maxima, raw watershed |
 | `aitopologygraph.js`, `aitopologyruntime.js` | AITopologyGraph, AITopologyRuntime: фактические комнаты/рёбра/кэш |
 | `independentai.js`, `behaviors.js` | IndependentAIControl extends AIControl, IndependentBehavior, Idle/Guard/RoamIndependentBehavior |
@@ -167,7 +167,7 @@ Web/Glue штрафуется при **выходе из source**, не при �
 
 `AIPathfinder.findPath(unit,start,goal,options)` — одна общая A* реализация, optional maxSteps/maxCost/risk, occupancy/callbacks. Возвращает cells/cost и диагностические детали. Path cells не включают исходную клетку; включают шаги к цели. Стратегические оценки обычно игнорируют временную занятость, runtime учитывает физические blockers. Не использовать diagnostic goal exception как разрешение runtime зайти на клетку врага/союзника.
 
-`AIControl.getMultiSourceDistanceMap(unit,sources,{reverse:true,...})` — Dijkstra, общий heap, directed reverse edge cost; результат distances и nearestSource (для маски). Reverse — стоимость **к** источнику, не от него. `getDistanceMap` — compatible forward wrapper. Применяется для tactical goal map, movement, ETA, slot travel, оценок угроз; отличия callback options имеют значение. Прежняя wave implementation может остаться закомментированной, не вводить вторую актуальную.
+`AIControl.getMultiSourceDistanceMap(unit,sources,{reverse:true,...})` — Dijkstra, общий heap, directed reverse edge cost; результат distances и nearestSource (для маски); `trackParents:true` опционально сохраняет predecessor array для Graph route risk, не меняя distances. Reverse — стоимость **к** источнику, не от него. `getDistanceMap` — compatible forward wrapper. Применяется для tactical goal map, movement, ETA, slot travel, оценок угроз; отличия callback options имеют значение. Прежняя wave implementation может остаться закомментированной, не вводить вторую актуальную.
 
 `AIMoveToNavigator`: `areaCells`, `reached`, `routeToArea`, `build`, `ensure`, `goalFor`, `validSegments`, `findPath`. Risk-aware global A* только для MOVE_TO, сравнение обычного и безопасного маршрута, ограниченный detour (`detourTolerance=.25`, `riskScale=.5`), промежуточные waypoints (`waypointTurns=3`). ENGAGE/GUARD/HOLD не должны автоматически запускать global risk A* на каждый ход. Для radius/allowedCells цель — достижение допустимой клетки, а не обязательно center. MOVE_TO самостоятельно перестраивает путь, поэтому стратегическая проверка S1.4 не гарантирует, что тактическое движение не отклонится.
 

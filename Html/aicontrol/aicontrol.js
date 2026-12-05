@@ -1294,6 +1294,7 @@ class AIControl
         const {reverse=false,maxDist=0,onEntity=null,onUnit=null,onCell=null,penaltyMap=null,canEnter=null,riskPenalty=null,occupantCost=null}=options;
         const dist=new Float64Array(size),sourceIndex=new Int32Array(size);
         dist.fill(Infinity);sourceIndex.fill(-1);
+        const parents=options.trackParents?new Int32Array(size).fill(-1):null;
         const heap=new AIDistanceMinHeap();
         const toIndex=(x,y)=>y*width+x;
         const inBounds=(x,y)=>x>=0&&y>=0&&x<width&&y<height;
@@ -1348,7 +1349,7 @@ class AIControl
                 if(edge==null)continue;
                 const nd=current.d+edge;
                 if((maxDist>0&&nd>maxDist)||nd>=dist[nk])continue;
-                dist[nk]=nd;sourceIndex[nk]=sourceIndex[k];heap.push({k:nk,x:nx,y:ny,d:nd});
+                dist[nk]=nd;sourceIndex[nk]=sourceIndex[k];if(parents)parents[nk]=k;heap.push({k:nk,x:nx,y:ny,d:nd});
             }
         }
         const distances=[],nearestSource=[];
@@ -1360,7 +1361,7 @@ class AIControl
             }
             distances.push(row);nearestSource.push(src);
         }
-        return {distances,nearestSource};
+        return {distances,nearestSource,parents};
     }
 
     /** Backwards-compatible single-source wrapper. For a GOAL map explicitly use

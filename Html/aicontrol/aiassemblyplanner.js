@@ -77,7 +77,7 @@ class AIAssemblyPlanner
 	areaSafe(area,wizards,safety=null){return area.cells.every(k=>this.safe(...this.xy(k),wizards,safety));}
 	// Inspect the ordinary shortest path, never search for a safer detour.
 	// The objective room may be entered only on the final attack segment.
-	unsafeRoute(path,safety,allowTarget=false)
+	unsafeRoute(path,safety,allowTarget=false,combat=false)
 	{
 		if(!path)return {reason:'unreachable route'};
 		const {graph,goal,hostile,occupied,generated,routeNear}=safety;
@@ -88,8 +88,8 @@ class AIAssemblyPlanner
 			if(allowTarget&&(zoneId===goal.zoneId||x===goal.x&&y===goal.y)){inTarget=true;continue;}
 			if(inTarget)return {reason:'route leaves objective room',zoneId,cell:[x,y]};
 			if(generated&&hostile.has(zoneId))return {reason:'hostile room',unitId:hostile.get(zoneId),zoneId,cell:[x,y]};
-			if(occupied.has(k))return {reason:'enemy on route',unitId:occupied.get(k),zoneId,cell:[x,y]};
-			if(routeNear.has(k))return {reason:'enemy near route',...routeNear.get(k),zoneId,cell:[x,y]};
+			if(!combat&&occupied.has(k))return {reason:'enemy on route',unitId:occupied.get(k),zoneId,cell:[x,y]};
+			if(!combat&&routeNear.has(k))return {reason:'enemy near route',...routeNear.get(k),zoneId,cell:[x,y]};
 		}
 		return null;
 	}
@@ -215,14 +215,55 @@ class AIAssemblyPlanner
 		for(const target of sources){const p=this.path(unit,target);if(p&&(!best||p.cost<best.cost))best=p;}
 		return best;
 	}
-	areaRouteIssue(unit,area,safety)
+	// Initial recruits must reach the mask without contact; a formed group may fight.
+	areaRouteIssue(unit,area,safety,combat=false,path=undefined)
 	{
-		const p=this.pathToArea(unit,area),issue=this.unsafeRoute(p,safety);
+		const p=path===undefined?this.pathToArea(unit,area):path,issue=this.unsafeRoute(p,safety,false,combat);
 		if(issue)return issue;
-		// A room candidate can be off the reference route. Its exit must also
-		// be viable, without traversing a different hostile room.
 		const start=p.cells.at(-1)||[unit.mapX,unit.mapY];
-		return area.approachEntrance?this.unsafeRoute(this.path(unit,area.approachEntrance,start),safety,true):null;
+		const goal=safety.goal,entrance=area.approachEntrance;
+		if(entrance)
+		{
+			const problem=this.unsafeRoute(this.path(unit,entrance,start),safety,true,true);
+			if(problem)return problem;
+		}
+		if(Number.isInteger(goal.x)&&Number.isInteger(goal.y))
+			return this.unsafeRoute(this.path(unit,[goal.x,goal.y],start),safety,true,true);
+		return null;
+	}
+	// Project from the actual arrival cell (or the current cell if already arrived).
+	remainingPath(unit,goal,area=null,includeApproach=false)
+	{
+		let start=[unit.mapX,unit.mapY],approach=[];
+		if(area&&!area.cells.includes(this.key(...start)))
+		{
+			const p=this.pathToArea(unit,area);if(!p)return null;
+			start=p.cells.at(-1)||start;approach=p.cells;
+		}
+		const rest=this.path(unit,[goal.x,goal.y],start);
+		return rest&&includeApproach?{cells:[...approach,...rest.cells]}:rest;
+	}
+	// A new stage advances along an ordinary reference route, not a safety-biased detour.
+	// All members must reach its mask and still have a legal continuation.
+	nextAssembly(group,goal,graph,turn,origin,visited=[],wizards=this.wizardPositions(goal,graph),accept=null)
+	{
+		const step=this.config.regroupDistance,safety=this.safety(goal,graph,wizards);
+		const routes=group.map(u=>({unit:u,path:this.path(u,[goal.x,goal.y],origin)}));
+		if(!routes.length||routes.some(r=>!r.path))return {area:null,remainingDistance:null};
+		const ref=routes.reduce((a,b)=>a.path.cells.length>=b.path.cells.length?a:b);
+		const remainingDistance=ref.path.cells.length;
+		if(remainingDistance<=step)return {area:null,remainingDistance};
+		for(let i=step-1;i<remainingDistance-1;i++)
+		{
+			const center=ref.path.cells[i];
+			if(visited.some(p=>p[0]===center[0]&&p[1]===center[1]))continue;
+			const rest=this.path(ref.unit,[goal.x,goal.y],center);
+			if(!rest||remainingDistance-rest.cells.length<step)continue;
+			const area=this.area(center,this.config.assemblyRadius,group,goal.zoneId,graph,wizards,null,safety);
+			if(!area||group.some(u=>this.areaRouteIssue(u,area,safety,true))||accept&&!accept(area))continue;
+			return {area:{...area,route:ref.path.cells,selectedTurn:turn,safetyWizards:wizards},remainingDistance};
+		}
+		return {area:null,remainingDistance};
 	}
 	strength(group){return group.reduce((n,u)=>n+Math.max(0,AICombatValue.unitValue(u)),0);}
     select(group,goal,graph,turn,wizards=this.wizardPositions(goal,graph),allowUnderstrength=false)
@@ -260,7 +301,7 @@ class AIAssemblyPlanner
 			selection.excluded=[];
 			let members=prune(group,u=>{
 				const i=group.indexOf(u);
-				return this.unsafeRoute(entry.paths[i],safety)||this.unsafeRoute(entry.entrancePaths[i],safety,true);
+				return this.unsafeRoute(entry.paths[i],safety,false,true)||this.unsafeRoute(entry.entrancePaths[i],safety,true,true);
 			},'approach');
 			if(!enough(members))return fail('insufficient safe force on approach');
 			const reference=members.reduce((a,u)=>entry.paths[group.indexOf(u)].cells.length>entry.paths[group.indexOf(a)].cells.length?u:a);
@@ -268,7 +309,7 @@ class AIAssemblyPlanner
 			selection.referenceUnitId=reference.id;
 			const isSafeCenter=([x,y])=>this.safe(x,y,wizards,safety)&&this.passable(x,y,members,goal.zoneId,graph);
 			const hasSafeCell=route.some(isSafeCenter)||members.some(u=>isSafeCenter([u.mapX,u.mapY]));
-			let safetyBlocked=false;
+			let safetyBlocked=false,routeBlocked=false,candidateIssues=null,bestRejected=null;
 			const test=(center,mode)=>{
 				const diagnostic={center,entrance:entry.entrance,mode};selection.candidates.push(diagnostic);
 				const area=this.area(center,this.config.assemblyRadius,members,goal.zoneId,graph,wizards,diagnostic,safety);
@@ -279,10 +320,23 @@ class AIAssemblyPlanner
 					{diagnostic.safetyLimited=true;safetyBlocked=true;}
 					return null;
 				}
-				const etas=members.map(u=>({unitId:u.id,eta:this.eta(u,area)}));
-				diagnostic.etas=etas.map(e=>({...e,eta:Number.isFinite(e.eta)?e.eta:null}));
-				if(etas.some(e=>!Number.isFinite(e.eta))){diagnostic.reason='unreachable assembly';return null;}
-				diagnostic.reason='selected';return {...area,approachEntrance:entry.entrance,route,selectedTurn:turn,safetyWizards:wizards};
+				const paths=members.map(u=>this.pathToArea(u,area));
+				const etas=members.map((u,i)=>({unitId:u.id,eta:paths[i]?Math.ceil(paths[i].cost/Math.max(1,u.config?.features?.move||1)):null}));
+				diagnostic.etas=etas;
+				if(etas.some(e=>e.eta===null)){diagnostic.reason='unreachable assembly';return null;}
+				const candidate={...area,approachEntrance:entry.entrance,route,selectedTurn:turn,safetyWizards:wizards};
+                const issues=members.map((u,i)=>this.areaRouteIssue(u,candidate,safety,false,paths[i]));
+                const accepted=members.filter((u,i)=>!issues[i]);
+                if(!accepted.length||this.strength(accepted)<required&&!(allowUnderstrength&&accepted.length===group.length))
+                {
+                    diagnostic.reason='insufficient safe force to assembly';
+                    diagnostic.excluded=members.flatMap((u,i)=>issues[i]?[{memberId:u.id,strength:this.strength([u]),stage:'assembly route',...issues[i]}]:[]);
+                    diagnostic.safeStrength=this.strength(accepted);diagnostic.memberIds=accepted.map(u=>u.id);routeBlocked=true;
+                    if(!bestRejected||diagnostic.safeStrength>bestRejected.safeStrength)bestRejected=diagnostic;
+                    return null;
+                }
+                candidateIssues=new Map(members.map((u,i)=>[u,issues[i]]));
+                diagnostic.reason='selected';return candidate;
 			};
             const previousZone=entry.previousZone,candidates=[];
             for(let y=Math.max(0,entry.outside[1]-this.config.maxZoneAssemblyDistance);
@@ -300,12 +354,17 @@ class AIAssemblyPlanner
 			if(!area)for(const center of [...route].reverse()){area=test(center,'route');if(area)break;}
 			if(area)
 			{
-				members=prune(members,u=>this.areaRouteIssue(u,area,safety),'assembly route');
+				members=prune(members,u=>candidateIssues.get(u),'assembly route');
 				if(!enough(members))return fail('insufficient safe force to assembly');
 				area.required=members.length+Math.max(this.config.assemblyFreeCells,Math.ceil(members.length*this.config.assemblyFreeRatio));
 				// Keep the original search route in diagnostics; the exported route belongs to a retained member.
 				area.route=members.map(u=>entry.paths[group.indexOf(u)].cells).reduce((a,p)=>p.length>a.length?p:a,[]);
 				selection.result='selected';return {...area,memberIds:selection.memberIds,selection};
+			}
+			if(routeBlocked)
+			{
+				selection.excluded.push(...bestRejected.excluded);selection.safeStrength=bestRejected.safeStrength;selection.memberIds=bestRejected.memberIds;
+				return fail('insufficient safe force to assembly');
 			}
 			if(safetyBlocked||!hasSafeCell)return fail('no safe assembly');
 			// Only geometry can justify falling back to another existing approach.

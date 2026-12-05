@@ -63,7 +63,7 @@ const AI_GRAPH_S1_CONFIG = Object.freeze({
     preparingTimeout:5, preparingCooldownTurns:2, minProgress:0.1,
     assemblyMinWizardDistance:12, assemblyMinEnemyDistance:5, assemblyRadius:3, maxZoneAssemblyDistance:15,
     minAssemblyTurns:8, maxAssemblyTurns:15, assemblyEtaSlack:2, optionalLagWaitTurns:2,
-    minAssemblyOpenSquare:2,
+    minAssemblyOpenSquare:2, regroupDistance:15,
     // User-agreed spare capacity; these particular defaults can be tuned.
     assemblyFreeCells:2, assemblyFreeRatio:.5,
     strengthThreshold:1, smallDeficitThreshold:.80,

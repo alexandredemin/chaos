@@ -1,15 +1,16 @@
-# Текущий срез — 2026-12-05
+# Текущий срез — S1.5.1
 
-База кода: `chaos(20261204-181515).zip`, HEAD `0beaa29` Graph S1.4. Игровой код в документационном патче не меняется. S1.4, F9 и trace recorder реализованы. T1/T2 отсутствуют в этой базе. База знаний введена отдельным патчем (INF-D005).
+База патча: `chaos(7).zip`, HEAD `1678ed4` (база знаний, Graph S1.4). S1.5.1 Staged Assault / Route Strength реализован: D009/D010, AI-041. Восемь Node suites, включая новый `ai_staged_assault.test.js`, проверяют алгоритмы; реальная партия Phaser пока не проверена. F9 показывает этапы и route strength.
 
 ## Сейчас
 
-Тестируем Graph S1.4 против Legacy. На ходе85 Graph накопил 14 GUARD + 1 HOLD; 10 из последних 20 событий — safety abort, 9 из них safe strength0. Единственный corridor blocker может запретить наступление, но не становится CAPTURE. Не все отмены коридорные. См. [EXP-004](../development/EXPERIMENTS.md).
+Установить патч, Ctrl+F5, проверить Graph vs Legacy (особенно одиночный corridor blocker, длинная операция с несколькими сборками, multiplayer). Не считать все старые safety abort устранёнными: hostile rooms и действительно небезопасная initial assembly по-прежнему могут отменять операцию. См. [EXP-004/005](../development/EXPERIMENTS.md).
 
-## Ближайшие задачи
+## Далее
 
-- AI-041 (P0): стратегический тупик. Сначала согласовать разделение безопасности сборки и наступления, проверить как тактика устраняет blocker.
-- AI-042 (P1): Web/Glue как defensive slot, cached assignments и fallback.
-- AI-043 (P2): потенциальная блокировка summon cells. В приложенном snapshot фактической блокировки нет.
+- AI-047 (P0), S1.5.2: общие режимы WIZARDLESS/CLEANUP, сохранение независимой защиты. Алгоритм согласован, не реализован.
+- AI-042 (P1), S1.5.3: Web/Glue как defensive slot, cached assignments/fallback.
+- AI-043 (P2), S1.5.4: предотвращение блокировки summon cells.
+- T1/T2 затем экспериментальная настройка по [ROADMAP](ROADMAP.md).
 
-Все конкретные алгоритмы S1.5 пока PROPOSED, не реализовывать без обсуждения. См. [BACKLOG](BACKLOG.md). Далее T1/T2 по [ROADMAP](ROADMAP.md). Для следующего чата достаточно архива с docs и относящегося к задаче trace/snapshot; подробности текущей стратегии — [AI_GRAPH](../architecture/AI_GRAPH.md) и [решения](../decisions/AI_GRAPH.md).
+Для нового чата: архив с docs, trace/snapshot по задаче, [BACKLOG](BACKLOG.md), [AI_GRAPH](../architecture/AI_GRAPH.md) и [решения](../decisions/AI_GRAPH.md).

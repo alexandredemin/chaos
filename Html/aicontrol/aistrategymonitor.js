@@ -32,7 +32,7 @@ class AIStrategyView
 			if(!state||state.finished)return null;
 			const target=state.type==='ATTACK_WIZARD'&&!decision?players[Number(key.split(':')[1])]?.wizard:null;
 			const zone=planner.lastGraph?.zones?.find(z=>z.id===state.zoneId);
-			return {...decision,...state,required:state.requiredStrength??decision?.required,
+			return {...decision,...state,required:state.requiredAtReady??state.requiredStrength??decision?.required,
 				value:state.goalValue??decision?.value,phase:state.phase||state.status,status:state.phase||state.status,
 				x:target&&!target.died?target.mapX:decision?.x??zone?.x,
 				y:target&&!target.died?target.mapY:decision?.y??zone?.y};
@@ -49,10 +49,11 @@ class AIStrategyView
 					travelFactor:a.travelFactor,switchFactor:a.switchFactor,quality:a.quality})),
 				readyStrength:g.readyStrength,pendingStrength:g.pendingStrength,potentialStrength:g.potentialStrength,
 				requiredAtReady:g.requiredAtReady,pendingMembers:g.pendingMembers,
+                assemblyStage:g.assemblyStage,remainingDistance:g.remainingDistance,routeEstimate:g.routeEstimate,routeAtReady:g.routeAtReady,
 				assemblyDeadline:g.assemblyDeadline,assemblyHardDeadline:g.assemblyHardDeadline,
 				waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision,assembly:g.assembly,assemblySelection:g.assemblySelection,assemblyReserveRejected:g.assemblyReserveRejected})),
 			score:graph.lastDecision?.score,allocationScore:graph.lastDecision?.allocationScore,reason:graph.lastDecision?.reason,
-			candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required})),
+			candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required,routeEstimate:g.routeEstimate})),
 			allocationDiagnostics:graph.lastDecision?.allocationDiagnostics,
 			state:graph.exportState(),events:graph.goalEvents.slice()};
 	}
@@ -86,12 +87,15 @@ class AIStrategyView
 				{
 					const cells=new Set(g.assembly.cells),arrived=live.deployed.filter(u=>cells.has(u.mapY*map.width+u.mapX));
 					const ready=arrived.reduce((v,u)=>v+graph.strength(u),0);
-					lines.push('  Assembly '+g.assembly.center.join(',')+' | cells '+g.assembly.capacity+'/'+g.assembly.required,
+					lines.push('  Assembly '+((g.assemblyStage||0)+1)+' at '+g.assembly.center.join(',')+' | cells '+g.assembly.capacity+'/'+g.assembly.required,
 						'  Arrived now: '+arrived.length+'/'+live.members.length+' | Strength '+n(ready)+' / '+n(g.requiredAtReady??g.required),
 						'  Last check: ready '+n(g.readyStrength)+' pending '+n(g.pendingStrength)+' potential '+n(g.potentialStrength),
 						'  Deadline '+(g.waitDeadline??g.assemblyDeadline??'—')+' | Hard '+(g.assemblyHardDeadline??'—'));
 					if(g.assemblyDecision)lines.push('  '+g.assemblyDecision.decision+': '+g.assemblyDecision.reason);
+					if(g.remainingDistance!=null)lines.push('  Remaining route (last departure): '+g.remainingDistance+' cells');
 				}
+				const risk=g.routeAtReady||g.routeEstimate;
+				if(risk)lines.push('  Route strength '+n(risk.ordinary)+' | Other wizards '+n(risk.wizards)+' | '+risk.routeCount+' paths');
 				lines.push('  '+(live.members.map(u=>this.name(u)+(live.detached.includes(u)?' (INT)':'')).join(', ')||'No members'));
 			}
 			if(!graph.activeKeys.length)lines.push('No active strategic goals.');

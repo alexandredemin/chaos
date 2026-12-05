@@ -6,3 +6,6 @@
 - Сценарии и campaign: ритуалы, загадки, ключи, readable/hints, triggers/actions, теги и альтернативные победные условия. Сначала общий events/rules pipeline; не считать утверждённым конкретный DSL или реализацию.
 - Connection-based autotiling как возможная альтернатива при росте вариантов tiles; текущий rule-based оставлен.
 - При необходимости summon-specific Traffic yield/retry (после базового AI-043), не усложнять сразу.
+
+- Transit/chokepoint zones: самостоятельные коридоры, мосты, перекрёстки. Тип геометрии и intent HOLD независимы: BLOCK — перекрывать узкое место, по возможности за изгибом вне LOS; SECURE TRANSIT — охранять входы/выходы, не занимать сам путь своим гарнизоном. Не заменять areaZone на cellZone. Отложено до отдельного дизайна TopologyGraph/AIHoldCoordinator.
+- Multiplayer: использовать взаимное ослабление врагов, выбирать момент вступления в чужое сражение; пока все hostiles учитываются одинаково. Возможное сравнение mean/max route strength в T2, прогноз losses и group-speed synchronization — только при необходимости и отдельно от S1.5.1.

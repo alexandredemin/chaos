@@ -9,7 +9,7 @@ Get-ChildItem tests\*.test.js | ForEach-Object {
 }
 ```
 
-| Suite в базе 0beaa29 | Покрытие |
+| Suite | Покрытие |
 |---|---|
 | `ai_assault_lifecycle.test.js` | lifecycle, roster, arrival, orders |
 | `ai_assault_ready.test.js` | live defenders, readiness, bounded wait |
@@ -18,19 +18,21 @@ Get-ChildItem tests\*.test.js | ForEach-Object {
 | `ai_safe_assembly.test.js` | wizard/ordinary safety, exclusion, route checks, unsafe vs geometric fallback |
 | `ai_strategy_monitor.test.js` | per-player, overlay modes/hotkeys, F8 isolation, snapshot, cleanup |
 | `ai_trace_events.test.js` | channels/off/cap/checkpoints, реальные hooks в mock, export/lifecycle |
+| `ai_staged_assault.test.js` | Dijkstra parents, mean/union, multiple wizard/players, known enemy, safe initial gather, tactical corridor blocker, refined PREPARING, multi-stage arrival/relocation/loss/cap/save |
 
 Ранние README упоминали отдельные `ai_graph_s1.test.js`, `ai_strategic_planner.test.js` и tests pathfinding/cell policy; этих файлов в актуальной базе нет, не заявлять их запуск. При изменении shared AI добавлять targeted fixtures для Web/Glue/immunity, occupied diagnostic goal, locked doors, Traffic chains, macro-MOVE, unseen enemy, callback/F7 и defensive slots. Не подгонять тест под неправильную политику.
 
-Ручная проверка: F6/F7/F8 для plan/action/матриц, F9 для strategy, trace только нужных каналов на короткий эпизод. Snapshot не history. При stale JS Ctrl+F5 или Disable cache. Для S1.4 console check:
+Ручная проверка: F6/F7/F8 для plan/action/матриц, F9 для strategy, trace только нужных каналов на короткий эпизод. Snapshot не history. При stale JS Ctrl+F5 или Disable cache. Для S1.5.1 console check:
 
 ```js
 console.table({captureWizardStrength:AI_GRAPH_S1_CONFIG.captureWizardStrength,
     assemblyMinWizardDistance:AI_GRAPH_S1_CONFIG.assemblyMinWizardDistance,
     assemblyMinEnemyDistance:AI_GRAPH_S1_CONFIG.assemblyMinEnemyDistance,
-    unsafeAssemblyCooldownTurns:AI_GRAPH_S1_CONFIG.unsafeAssemblyCooldownTurns});
+    unsafeAssemblyCooldownTurns:AI_GRAPH_S1_CONFIG.unsafeAssemblyCooldownTurns,
+    regroupDistance:AI_GRAPH_S1_CONFIG.regroupDistance});
 ```
 
-Ожидается 4/12/5/3. Тесты T1/T2 при реализации: safe pause, resume, cleanup, paired states, error/draw distinction, normal save untouched. См. ROADMAP.
+Ожидается 4/12/5/3/15. В F9 следить за Assembly 1, 2…, REGROUPING, Route strength, Required at ready и неизменным составом после первого departure. Тесты T1/T2 при реализации: safe pause, resume, cleanup, paired states, error/draw distinction, normal save untouched. См. ROADMAP.
 
 ## Patch workflow
 
