@@ -44,3 +44,20 @@ Cooldown wizard:1 -> 88. Другие события: elimination/critical losse
 ## EXP-005 — S1.5.1 staged assault fixture
 
 `tests/ai_staged_assault.test.js`, base 1678ed4. Production Graph/A*/Dijkstra/AITurnPlanner в Node; карта 74×13, 4 комнаты, 2 corridor blockers (в т.ч. игрок C), target и дополнительный wizard в комнате, 3 бойца различной скорости. Номинальные силы заданы fixture, arrival/deaths вручную, не полноценный battle simulation. Initial staging [9,4] перед blocker; два regroup, затем ASSAULT. Required 21.75 → 16.75 → 14 при удалении угроз. Проверено mean/unique union, third player, no double count, hidden enemy, Dijkstra parity, сохранение refined requirement при PREPARING, fixed stage deadline при relocation, cap, no new recruits, save/restore, insufficient force abort. Production tactical planner выбрал ATTACK blocker при отсутствии физического MOVE_TO route, с mock threat=0 и реальной формулой hit chance/damage. Все прежние 7 suites также проходят. Не является измерением win rate, боевой эффективности, производительности в браузере или доказательством устранения всех стратегических тупиков.
+
+
+## EXP-006 — две ручные партии S1.5.1 (пользователь)
+`hold_enemy_zone.json`: turn11, Chort #7 (13,22) ещё вне footprint Z11 (y23..27); HOLD формально корректен, но подход врага и большой ETA гарнизона не учитываются достаточно. `histiry.json` (1754 records, 52 strategy decisions, 1256 tactical decisions). На turn25 Z7 Rat#7 + Spider#8 сила7, Chort#3 вошёл -> HOLD заменена CAPTURE -> hostile-room exclusion -> ABORT -> GUARD. На turn34 Z6 Spider#8 сила5, Imp#14 вошёл (2,16), CAPTURE required4.05 safe0 -> GUARD; turn33 Imp у двери (2,15), Spider оставался в slot (7,16), cautious/no progressing action, slot score detail не записан. Turn40 attack13, HOLD7, GUARD30; turn52 16 creatures strength65: 2 attack13, 2 HOLD7, 12 GUARD45; no reserved interceptors. Saturated GoalScore + `goal full` и preseed old HOLD, limit2 -> неиспользуемый резерв. Дальнейшая политика D011/D012. Tactical HOLD tuning отложен.
+
+## EXP-007 — S1.6 reserve/defense fixtures и проверка trace-derived решений
+База b1a92e8. Новый `ai_forward_reserves.test.js`: 74×13 synthetic dungeon, force64, 10 minimum attack -> planned48, 2 preserved front garrison units, 1 slow excluded by deadline -> HOLD, no unused strength. Actual initial draft deadline48 at turn40, waits timely roster; at deadline release laggards, no late auto recruitment. Proportional two attack extras with V=7/14: 6/10 (unit strength2, indivisible), all assigned. Проверки contested, threat inside+approach (third player, hidden excluded), never-arrived CAPTURE, save, 2+2, GUARD batch10, no eligible target. Восемь прежних suites: изменены ожидаемые attempts (2 gates вместо1) и UI controls, прежние математические/assault проверки сохранены.
+
+Дополнительная локальная реконструкция по `histiry.json`: production Graph/A*/Dijkstra/TopologyGraph, positions/orders из strategy_start, предыдущий strategy state, walls/entities из последнего checkpoint. Mock entity traversal (locked/hidden door, wardrobe/chest, Web/Glue approximated), simplified defense callbacks; **не детерминированный replay**. В одном и том же fixture:
+
+| Turn | S1.5.1 | S1.6 |
+|---|---|---|
+| 25 | CAPTURE Z7 отменена, GUARD26 (в mock также отменена атака) | HOLD Z7 CONTESTED strength8, прежние #7/#8 сохранены, HOLD Z6 strength18, GUARD0 |
+| 34 | CAPTURE Z6 отменена, GUARD35, CAPTURE Z7 strength7 | HOLD Z6 CONTESTED strength13, #8 сохранён, HOLD Z10 strength22, CAPTURE Z7 strength7, GUARD0 |
+| 40 | ATTACK13, HOLD7, GUARD30 | ATTACK17, CAPTURE19, HOLD9+5, GUARD0 |
+
+На 25/34 wizard attack в mock всё ещё отменяется из-за unsafe approach; допустимая реакция, не доказательство отсутствия тупиков. Нет новой полной игры Phaser или win rate. Статистика времени в mock не benchmark браузера.

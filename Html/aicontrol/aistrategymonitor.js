@@ -45,6 +45,7 @@ class AIStrategyView
 			goals:(graph.lastDecision?.goals||[]).map(g=>({key:g.key,type:g.type,
 				status:g.status,required:g.required,value:g.value,zoneId:g.zoneId,
 				x:g.x,y:g.y,readiness:g.readiness,goalScore:g.goalScore,
+                contested:g.contested,threatStrength:g.threatStrength,forwardValue:g.forwardValue,plannedStrength:g.plannedStrength,
 				assigned:g.assigned?.map(a=>({unitId:a.unit.id,strength:a.strength,travel:a.travel,
 					travelFactor:a.travelFactor,switchFactor:a.switchFactor,quality:a.quality})),
 				readyStrength:g.readyStrength,pendingStrength:g.pendingStrength,potentialStrength:g.potentialStrength,
@@ -53,8 +54,8 @@ class AIStrategyView
 				assemblyDeadline:g.assemblyDeadline,assemblyHardDeadline:g.assemblyHardDeadline,
 				waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision,assembly:g.assembly,assemblySelection:g.assemblySelection,assemblyReserveRejected:g.assemblyReserveRejected})),
 			score:graph.lastDecision?.score,allocationScore:graph.lastDecision?.allocationScore,reason:graph.lastDecision?.reason,
-			candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required,routeEstimate:g.routeEstimate})),
-			allocationDiagnostics:graph.lastDecision?.allocationDiagnostics,
+			candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required,routeEstimate:g.routeEstimate,contested:g.contested,threatStrength:g.threatStrength,forwardValue:g.forwardValue})),
+			allocationDiagnostics:graph.lastDecision?.allocationDiagnostics,reserveDiagnostics:graph.lastDecision?.reserveDiagnostics,
 			state:graph.exportState(),events:graph.goalEvents.slice()};
 	}
 
@@ -77,12 +78,15 @@ class AIStrategyView
 		{
 			const d=graph.lastDecision;
 			lines.push('Strategic turn '+graph.turn+' | Score '+this.number(d?.score)+(d?.reason?' | '+d.reason:''));
+            if(d?.reserveDiagnostics)lines.push('Reserve: '+d.reserveDiagnostics.assignments.length+' assignments | Unassigned strength '+this.number(d.reserveDiagnostics.guardStrength));
 			if(!d)lines.push('No new decision yet; showing restored/current assignments.');
 			for(const g of this.goals(graph))
 			{
 				const live=this.report(graph,g),n=this.number.bind(this);
-				lines.push('',g.type+'  '+g.key+'  ['+g.status+']',
+				lines.push('',g.type+'  '+g.key+'  ['+g.status+(g.contested?' / CONTESTED':'')+']',
 					'  Assigned '+n(live.total)+' / '+n(g.required)+' ('+Math.round(Math.min(1,g.required>0?live.total/g.required:0)*100)+'%) | Available '+n(live.effective)+' | Value '+n(g.value));
+                if(g.type==='HOLD_ZONE')lines.push('  Threat '+n(g.threatStrength)+' | Forward value '+n(g.forwardValue));
+                if(g.plannedStrength!=null)lines.push('  Planned strength '+n(g.plannedStrength));
 				if(g.assembly&&['ASSEMBLING','WAIT_REINFORCEMENTS'].includes(g.status))
 				{
 					const cells=new Set(g.assembly.cells),arrived=live.deployed.filter(u=>cells.has(u.mapY*map.width+u.mapX));
@@ -262,10 +266,18 @@ const AIStrategyMonitor={
 		const modes=row(this.panel);el('span','Overlay:',modes);this.modeSelect=this.selectBox([['auto','Auto follow'],['manual','Manual'],['off','Off']],v=>this.setMode(v),modes);
 		this.roster=el('div','',this.panel);
 		const nav=row(this.panel);this.button('‹ [',()=>this.cycle(-1),nav);this.heading=el('strong','',nav);this.heading.style.flex='1';this.button('] ›',()=>this.cycle(1),nav);
-		this.limitRow=row(this.panel);el('span','Max active goals:',this.limitRow);this.limit=this.selectBox([['1','1'],['2','2'],['3','3']],v=>{
-			const graph=AIStrategyView.graph(this.selected);if(graph){graph.config.maxActiveGoals=Number(v);this.notice.textContent='Goal limit applies at next planning';
-				if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.record('strategy','planner_config_changed',()=>({player:AITraceRecorder.player(this.selected),maxActiveGoals:Number(v)}));}
-		},this.limitRow);
+		this.limitRow=row(this.panel);
+		const limit=(label,key)=>{
+			el('span',label,this.limitRow);
+			return this.selectBox([['1','1'],['2','2'],['3','3']],v=>{
+				const graph=AIStrategyView.graph(this.selected);if(!graph)return;
+				graph.config[key]=Number(v);delete graph.config.maxActiveGoals;
+				this.notice.textContent='Goal limits apply at next planning';
+				if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.record('strategy','planner_config_changed',()=>({player:AITraceRecorder.player(this.selected),[key]:Number(v)}));
+			},this.limitRow);
+		};
+		this.offensiveLimit=limit('Max attack:','maxOffensiveGoals');
+		this.holdLimit=limit('Max HOLD:','maxHoldGoals');
 		this.summary=el('pre','',this.panel);this.summary.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:8px;border:1px solid #515b65;line-height:1.45';
 		const details=el('details','',this.panel);this.details=details;el('summary','Candidates / allocation / operation details',details);this.detail=el('pre','',details);this.detail.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font:11px monospace;max-height:260px;overflow:auto';details.ontoggle=()=>{if(details.open)this.refresh();};
 		const footer=row(this.panel);this.button('Export snapshot (.json)',()=>{
@@ -331,7 +343,9 @@ const AIStrategyMonitor={
 		this.refreshTrace();this.modeSelect.value=this.mode;this.updateRows(list);
 		const p=this.selected,graph=AIStrategyView.graph(p);
 		this.heading.textContent=p?p.name+(p===this.turnPlayer?' · active turn':''):'No computer wizards';
-		this.limitRow.style.display=graph?'flex':'none';if(graph&&document.activeElement!==this.limit)this.limit.value=String(graph.config.maxActiveGoals);
+		this.limitRow.style.display=graph?'flex':'none';
+		if(graph&&document.activeElement!==this.offensiveLimit)this.offensiveLimit.value=String(graph.config.maxOffensiveGoals);
+		if(graph&&document.activeElement!==this.holdLimit)this.holdLimit.value=String(graph.config.maxHoldGoals);
 		const summary=p?AIStrategyView.summary(p):'No living computer-controlled wizard.';
 		if(this.summary.textContent!==summary)this.summary.textContent=summary;
 		if(this.details.open)

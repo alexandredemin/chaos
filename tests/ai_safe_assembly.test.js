@@ -96,12 +96,12 @@ assert.equal(finalPrune.selection.result,'selected');assert.deepEqual(Array.from
 assert.equal(finalPrune.required,3);assert(finalPrune.selection.excluded.some(e=>e.memberId===u2.id&&e.stage==='assembly route'));
 const finalAbort=helper.select(group,attack,graph,8);assert(finalAbort.unsafe);assert.equal(finalAbort.selection.result,'insufficient safe force to assembly');
 helper.areaRouteIssue=realRouteIssue;
-// Insufficient safe force does not try another gate, detour or direct assault.
+// S1.6 tries all existing approaches; never turns a safety rejection into direct assault.
 const otherGate={id:2,from:1,to:2,gateA:{x:29,y:18},gateB:{x:30,y:18}};
 graph.connections.push(otherGate);
 let failed=helper.select(group,{...attack,required:15},graph,8);
 assert(failed.unsafe);assert.equal(failed.area,null);assert.equal(failed.selection.result,'insufficient safe force on approach');
-assert.equal(failed.selection.approaches.filter(a=>a.considered).length,1);
+assert.equal(failed.selection.approaches.filter(a=>a.considered).length,2);
 graph.connections.pop();
 // Actual committed orders, state and diagnostics use only the retained roster.
 planner.turn=8;planner.lastGraph=graph;

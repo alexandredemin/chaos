@@ -1,16 +1,16 @@
-# Текущий срез — S1.5.1
+# Текущий срез — S1.6
 
-База патча: `chaos(7).zip`, HEAD `1678ed4` (база знаний, Graph S1.4). S1.5.1 Staged Assault / Route Strength реализован: D009/D010, AI-041. Восемь Node suites, включая новый `ai_staged_assault.test.js`, проверяют алгоритмы; реальная партия Phaser пока не проверена. F9 показывает этапы и route strength.
+База патча: `chaos(8).zip`, HEAD `b1a92e8` (S1.5.1). Ручные тесты пользователя подтвердили пассивность и HOLD→GUARD при вторжении; см. EXP-006. S1.6 реализует GRAPH-D011/D012: 2 offensive + 2 HOLD, передовой резерв, batch GUARD strength10, дополнительное распределение до freeze, deadline-based admission, CONTESTED/ThreatStrength/ForwardValue, проверка альтернативных подходов. Shared tactics/Legacy/игровые правила не изменены. F9 показывает независимые лимиты и reserve diagnostics.
 
 ## Сейчас
 
-Установить патч, Ctrl+F5, проверить Graph vs Legacy (особенно одиночный corridor blocker, длинная операция с несколькими сборками, multiplayer). Не считать все старые safety abort устранёнными: hostile rooms и действительно небезопасная initial assembly по-прежнему могут отменять операцию. См. [EXP-004/005](../development/EXPERIMENTS.md).
+Установить патч, Ctrl+F5, провести игровые партии (Graph vs человек/Legacy). Девять Node suites и приближённая реконструкция стратегических решений EXP-007; не полноценный Phaser replay/benchmark. Проверить использование армий, сохранение гарнизонов при вторжении, фактическое прибытие усиленных групп, снабжение фронта. Сравнить guardStrength, reserve rejection, aborted reasons, duration. Тактику HOLD пока не менять.
 
 ## Далее
 
-- AI-047 (P0), S1.5.2: общие режимы WIZARDLESS/CLEANUP, сохранение независимой защиты. Алгоритм согласован, не реализован.
-- AI-042 (P1), S1.5.3: Web/Glue как defensive slot, cached assignments/fallback.
-- AI-043 (P2), S1.5.4: предотвращение блокировки summon cells.
-- T1/T2 затем экспериментальная настройка по [ROADMAP](ROADMAP.md).
+- AI-047 (P0), общие WIZARDLESS/CLEANUP, не реализовано.
+- T1/T2 (AI-044/045): приоритет выше прежних, нужны реальные массовые сравнения.
+- AI-049: отдельный Graph S2 Moving Frontier (D013), согласована концепция, проектирование после инфраструктуры.
+- AI-042/043: defensive slots Web/Glue, summon reservation; AI-050: улучшение тактики HOLD; позже настройка AI-046.
 
-Для нового чата: архив с docs, trace/snapshot по задаче, [BACKLOG](BACKLOG.md), [AI_GRAPH](../architecture/AI_GRAPH.md) и [решения](../decisions/AI_GRAPH.md).
+Для нового чата: актуальный архив с docs, trace/snapshot по задаче, [BACKLOG](BACKLOG.md), [AI_GRAPH](../architecture/AI_GRAPH.md), [решения](../decisions/AI_GRAPH.md).

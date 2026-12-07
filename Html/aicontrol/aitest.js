@@ -443,11 +443,14 @@ const AITest = {
             const planner=currentId==='graph'?controller?.getStrategicPlanner?.():null;
             if(typeof GraphStrategicPlanner!=='undefined'&&planner instanceof GraphStrategicPlanner)
             {
-                const limit=document.createElement('div');limit.style.marginTop='8px';limit.append('Max active goals: ');
-                limit.appendChild(this.select([['1','1'],['2','2'],['3','3']],String(planner.config.maxActiveGoals),v=>{
-                    planner.config.maxActiveGoals=Number(v);
-                    this.updateStatus('Graph maxActiveGoals='+v+' (applies next planning)',true);
-                }));
+                const limit=document.createElement('div');limit.style.marginTop='8px';
+                for(const [label,key] of [['Max attack: ','maxOffensiveGoals'],[' Max HOLD: ','maxHoldGoals']])
+                {
+                    limit.append(label);limit.appendChild(this.select([['1','1'],['2','2'],['3','3']],String(planner.config[key]),v=>{
+                        planner.config[key]=Number(v);delete planner.config.maxActiveGoals;
+                        this.updateStatus('Graph '+key+'='+v+' (applies next planning)',true);
+                    }));
+                }
                 strategy.appendChild(limit);
                 const details=document.createElement('div');details.id='aiTestGraphDetails';
                 details.style.cssText='white-space:pre-wrap;font:11px monospace;margin-top:8px;max-height:270px;overflow:auto;color:#ddd';
@@ -1163,7 +1166,7 @@ const AITest = {
         {
             const live=AIStrategyView.report(planner,g),ratio=Math.round(live.supplyRatio*100);
             lines.push(g.type+' Z'+g.zoneId+' '+g.status+' value='+g.value.toFixed(1)+
-                ' strength='+live.effective.toFixed(1)+'/'+g.required.toFixed(1)+
+                ' strength='+live.effective.toFixed(1)+'/'+g.required.toFixed(1)+(g.contested?' CONTESTED':'')+
                 (['ASSAULT','EXECUTING'].includes(g.phase||g.status)?' supply='+ratio+'%':' ready='+Math.round(g.readiness*100)+'%')+
                 (g.assembly?' assembly='+g.assembly.center.join(',')+' r='+g.assembly.radius+
                     ' cells='+g.assembly.capacity+'/'+g.assembly.required:'' )+
@@ -1175,7 +1178,7 @@ const AITest = {
 			{
 				const a=g.assemblySelection;
 				lines.push('  Assembly selection: '+a.reason+' | '+a.result+' | '+a.candidates.length+' candidates'+
-					(a.wizards.length?' | wizard distance >= '+a.minWizardDistance+' ('+a.wizards.map(w=>'#'+w.unitId+' '+w.x+','+w.y).join('; ')+')':''));
+					(a.wizards?.length?' | wizard distance >= '+a.minWizardDistance+' ('+a.wizards.map(w=>'#'+w.unitId+' '+w.x+','+w.y).join('; ')+')':''));
 				for(const p of a.approaches)lines.push('    entry '+p.entrance.join(',')+' cost='+(p.cost??'-')+' '+(p.reason||''));
                 for(const e of a.excluded||[])lines.push('    excluded #'+e.memberId+' S='+e.strength+' '+e.stage+': '+e.reason+' Z'+(e.zoneId??'-')+' '+(e.cell?.join(',')||''));
 			}

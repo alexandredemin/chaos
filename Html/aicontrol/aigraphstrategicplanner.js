@@ -5,7 +5,7 @@ class GraphStrategicPlanner
 {
     constructor(ai,config=AI_GRAPH_S1_CONFIG)
     {
-        this.ai=ai;this.config={...config};
+        this.ai=ai;this.config={...AI_GRAPH_S1_CONFIG,...config};
         this.goals=new Map();this.assignments=new Map();this.activeKeys=[];
         this.turn=0;this.lastGraph=null;this.lastDecision=null;this.cooldowns=new Map();
         this.goalEvents=[];
@@ -158,9 +158,59 @@ class GraphStrategicPlanner
         return {own,enemy};
     }
 
+	// Strategic threat uses the same approach horizon as HOLD, but each enemy's own traversal policy.
+	holdThreats(graph,visible,observed)
+	{
+		const threats=new Map(),add=(id,e)=>{
+			if(!threats.has(id))threats.set(id,new Map());
+			threats.get(id).set(e.id,e===e.player?.wizard?this.config.captureWizardStrength:this.strength(e));
+		};
+		for(const [id,enemies] of observed.enemy)for(const e of enemies)add(id,e);
+		for(const e of units)
+		{
+			if(!e||e.died||e.player===this.ai.player||!this.ai.isUnitKnown(e)||!this.ai.getMultiSourceDistanceMap)continue;
+			const maxDist=Math.min(AI_HOLD_CONFIG.approachMaxCost,AI_HOLD_CONFIG.approachTurns*Math.max(1,e.config?.features?.move||1));
+			const d=this.ai.getMultiSourceDistanceMap(e,[[e.mapX,e.mapY]],{maxDist,onUnit:()=>true}).distances;
+			for(let y=0;y<graph.height;y++)for(let x=0;x<graph.width;x++)
+			{
+				const id=this.areaAt(graph,x,y),cost=d[y]?.[x];
+				if(id&&visible.has(id)&&cost>=0&&cost<=maxDist)add(id,e);
+			}
+		}
+		return new Map([...threats].map(([id,es])=>[id,[...es.values()].reduce((a,b)=>a+b,0)]));
+	}
+
+	// Forward value: progress along a usable ordinary route, not distance through walls.
+	forwardValues(candidates,graph,observed)
+	{
+		const result=new Map(),wizard=this.ai.player.wizard;
+		const reference=this.ai.player.units.find(u=>u&&!u.died&&u!==wizard)||wizard;
+		if(!wizard||wizard.died||!reference)return result;
+		for(const g of candidates.filter(g=>this.isOffensive(g.type)))
+		{
+			const p=this.assemblyPlanner.path(reference,[g.x,g.y],[wizard.mapX,wizard.mapY]);
+			if(!p||!p.cells.length)continue;
+			const visited=new Set();
+			for(const cell of p.cells)
+			{
+				const id=this.areaAt(graph,...cell);
+				if(id===g.zoneId||(observed.enemy.get(id)||[]).length)break;
+				if(!id||visited.has(id))continue;
+				visited.add(id);
+				const z=this.zone(id,graph),rest=this.assemblyPlanner.path(reference,[g.x,g.y],[z.x,z.y]);
+				if(!rest)continue;
+				const progress=Math.max(0,1-rest.cells.length/p.cells.length);
+				result.set(id,Math.max(result.get(id)||0,this.config.holdForwardValue*progress));
+			}
+		}
+		return result;
+	}
+
+	isContested(g){return g?.type==='HOLD_ZONE'&&g.contested===true;}
+
     generateCandidates(graph,visible,observed)
     {
-        const cfg=this.config,candidates=[];
+        const cfg=this.config,candidates=[],threats=this.holdThreats(graph,visible,observed);
         const ourWizard=this.ai.player.wizard;
         const home=ourWizard&&!ourWizard.died?this.zoneAt(graph,ourWizard.mapX,ourWizard.mapY):0;
         for(const pl of players)
@@ -185,14 +235,16 @@ class GraphStrategicPlanner
             const degree=(graph.adjacency[z.id]||[]).length;
             const isArena=z.area>cfg.maxHoldArea;
             const oldState=this.goals.get(this.keyOfZone(z)),oldCapture=oldState?.type==='CAPTURE_ZONE';
-            if(enemies.length||oldCapture&&(this.isCommitted(oldState)||!friends.length))
+            const contested=enemies.length>0&&oldState?.type==='HOLD_ZONE'&&friends.some(u=>u!==ourWizard&&
+                (this.assignments.get(u)===oldState.key||AIOrder.state(this.ai.getOrder(u))?.graphGoalKey===oldState.key));
+            if(!contested&&(enemies.length||oldCapture&&(this.isCommitted(oldState)||!friends.length)))
             {
                 // Only one zone objective per zone (CAPTURE replaces HOLD).
                 candidates.push({key:this.keyOfZone(z),type:'CAPTURE_ZONE',zoneId:z.id,x:z.x,y:z.y,
                     enemies,value:7+Math.min(6,enemyStrength*.3)+Math.min(2,degree*.35),
                     required:this.captureRequired(enemyStrength,enemies.length-knownEnemies.length)});
             }
-            else if(!isArena&&!enemies.some(u=>u===u.player?.wizard))
+            else if(contested||!isArena&&!enemies.some(u=>u===u.player?.wizard))
             {
                 // A HOLD on a room/region is an offensive staging position too;
                 // the large arena is transit, never a gratuitous garrison.
@@ -201,9 +253,15 @@ class GraphStrategicPlanner
                     return (observed.enemy.get(other)||[]).length>0;
                 });
                 candidates.push({key:this.keyOfZone(z),type:'HOLD_ZONE',zoneId:z.id,x:z.x,y:z.y,
+                    contested,threatStrength:threats.get(z.id)||0,
                     value:3.2+Math.min(2,degree*.4)+(nearby?1.9:0)+(friends.length?.35:0)+(z.id===home?.25:0),
-                    required:Math.max(cfg.minHoldStrength,Math.min(7,2+z.area/45)+(nearby?1:0))});
+                    required:Math.max(cfg.minHoldStrength,Math.min(7,2+z.area/45)+(nearby?1:0),threats.get(z.id)||0)});
             }
+        }
+        const forward=this.forwardValues(candidates,graph,observed);
+        for(const g of candidates)if(g.type==='HOLD_ZONE')
+        {
+            g.forwardValue=g.zoneId===home?0:forward.get(g.zoneId)||0;g.value+=g.forwardValue;
         }
         candidates.sort((a,b)=>b.value-a.value||a.key.localeCompare(b.key));
         // Keep all committed operations, even when outside the normal shortlist.
@@ -215,7 +273,13 @@ class GraphStrategicPlanner
                 x:z.x,y:z.y,value:state.goalValue??(state.type==='ATTACK_WIZARD'?14:7),required:this.requiredNow(state,graph)});
         }
         const retained=candidates.filter(g=>this.activeKeys.includes(g.key));
-        const chosen=retained.concat(candidates.filter(g=>!retained.includes(g)).slice(0,Math.max(0,cfg.maxCandidates-retained.length)));
+        const chosen=retained.slice();
+        for(const offensive of [true,false])
+        {
+            const limit=offensive?cfg.maxOffensiveCandidates:cfg.maxHoldCandidates;
+            const count=chosen.filter(g=>this.isOffensive(g.type)===offensive).length;
+            chosen.push(...candidates.filter(g=>!retained.includes(g)&&this.isOffensive(g.type)===offensive).slice(0,Math.max(0,limit-count)));
+        }
         return chosen;
     }
 
@@ -330,7 +394,7 @@ class GraphStrategicPlanner
         const previous=this.assignments.get(unit);
         if(!previous||previous===g.key)return 1;
         const state=this.goals.get(previous);
-        if(state?.type==='HOLD_ZONE'||!state&&AIOrder.is(this.ai.getOrder(unit),'hold'))return this.config.switchHoldFactor;
+        if(state?.type==='HOLD_ZONE'||!state&&AIOrder.is(this.ai.getOrder(unit),'hold'))return this.isOffensive(g.type)?1:this.config.switchHoldFactor;
         return this.config.switchPreparingFactor;
     }
     assignmentItem(unit,g,travel)
@@ -369,7 +433,7 @@ class GraphStrategicPlanner
     goalsConflict(a,b)
     {
         return a.zoneId===b.zoneId&&a.zoneId>0&&
-            (a.type==='ATTACK_WIZARD'&&b.type==='CAPTURE_ZONE'||b.type==='ATTACK_WIZARD'&&a.type==='CAPTURE_ZONE');
+            (a.type==='CAPTURE_ZONE'&&(b.type==='ATTACK_WIZARD'||b.type==='HOLD_ZONE')||b.type==='CAPTURE_ZONE'&&(a.type==='ATTACK_WIZARD'||a.type==='HOLD_ZONE'));
     }
 
     // Pure trial allocation. Frozen rosters are authoritative, including
@@ -382,17 +446,31 @@ class GraphStrategicPlanner
         const locked=new Map();
         for(const [key,state] of this.goals)if(this.isCommitted(state))
             for(const id of [...(state.initialGroup||[]),...(state.reinforcementMembers||[])])locked.set(id,key);
+        const contestedByUnit=new Map();
+        for(const u of available)if(!locked.has(u.id))
+        {
+            const order=this.ai.getOrder(u),key=this.assignments.get(u),physicalKey=AIOrder.is(order,'hold')?order?.state?.graphGoalKey:null;
+            const g=[byKey.get(physicalKey),byKey.get(key)].find(g=>this.isContested(g)&&
+                (!this.lastGraph||this.areaAt(this.lastGraph,u.mapX,u.mapY)===g.zoneId));
+            if(g)contestedByUnit.set(u,g.key);
+        }
         const add=(u,g,item)=>{
             assigned.get(g.key).push(item);strengths.set(g.key,strengths.get(g.key)+item.strength);unused.delete(u);
         };
-        for(const u of available)
+        for(const u of [...available].sort((a,b)=>{
+            const ga=byKey.get(this.assignments.get(a)),gb=byKey.get(this.assignments.get(b));
+            const inside=(u,g)=>g?.type==='HOLD_ZONE'&&this.lastGraph&&this.areaAt(this.lastGraph,u.mapX,u.mapY)===g.zoneId?1:0;
+            return inside(b,gb)-inside(a,ga)||(ga&&gb?this.travelTurns(a,ga,maps)-this.travelTurns(b,gb,maps):0)||a.id-b.id;
+        }))
         {
-            const fixed=locked.get(u.id),key=fixed||this.assignments.get(u),g=byKey.get(key);
+            const fixed=locked.get(u.id),key=fixed||contestedByUnit.get(u)||this.assignments.get(u),g=byKey.get(key);
             if(fixed)unused.delete(u); // Cannot be allocated elsewhere, even in an invalid trial.
             if(!g||!fixed&&this.isCommitted(this.goals.get(key)))continue;
+            const defending=this.isContested(g)&&(!this.lastGraph||this.areaAt(this.lastGraph,u.mapX,u.mapY)===g.zoneId);
+            if(!fixed&&!defending&&strengths.get(key)>=g.required)continue;
             const travel=this.travelTurns(u,g,maps);
             // Only committed members survive temporary route obstruction.
-            if(fixed||Number.isFinite(travel))add(u,g,this.assignmentItem(u,g,travel));
+            if(fixed||defending||Number.isFinite(travel)&&(!g.holdEligible||g.holdEligible.has(u)))add(u,g,this.assignmentItem(u,g,travel));
         }
         const steps=[],scores=new Map(goals.map(g=>[g.key,this.goalScore(g,assigned.get(g.key))]));
         // Distances and assignment factors are constant within this trial.
@@ -408,7 +486,8 @@ class GraphStrategicPlanner
             const gain=g.value*(this.readinessValue(g,Math.min(1,after/g.required))-
                 this.readinessValue(g,Math.min(1,before/g.required)));
             const reason=this.isCommitted(this.goals.get(g.key))?'frozen operation':
-                before>=g.required?'goal full':item.strength<=0?'no strength':item.travel===null?'unreachable':null;
+                before>=g.required?'goal full':item.strength<=0?'no strength':item.travel===null?'unreachable':
+                g.holdEligible&&!g.holdEligible.has(u)?'unsafe HOLD route':null;
             const nextScore=reason?scores.get(g.key):this.goalScore(g,[...assigned.get(g.key),item]);
             const utility=reason?0:Math.max(0,nextScore-scores.get(g.key));
             return {item,gain,utility,nextScore,reason};
@@ -434,7 +513,7 @@ class GraphStrategicPlanner
             const group=assigned.get(g.key),strength=strengths.get(g.key),continued=this.isCommitted(this.goals.get(g.key));
             const readiness=Math.min(1,strength/g.required),supplyRatio=strength/g.required;
             const status=continued||g.type==='HOLD_ZONE'||strength>=g.required?'EXECUTING':'PREPARING';
-            if(!group.length&&!continued)continue;
+            if(!group.length&&!continued&&!this.isContested(g))continue;
             if(status==='PREPARING'&&g.type!=='HOLD_ZONE')preparing++;
             const goalScore=scores.get(g.key);score+=goalScore;
             details.push({...g,assigned:group,strength,readiness:continued?1:readiness,supplyRatio,status,goalScore,
@@ -455,8 +534,11 @@ class GraphStrategicPlanner
     }
     allPortfolios(candidates,available,maps)
     {
-        const locked=this.committedGoals(candidates),lockedKeys=new Set(locked.map(g=>g.key));
-        const max=Math.max(locked.length,Math.min(candidates.length,Math.max(1,this.config.maxActiveGoals)));
+        const locked=candidates.filter(g=>this.isCommitted(this.goals.get(g.key))||this.isContested(g)),lockedKeys=new Set(locked.map(g=>g.key));
+        const count=(goals,offensive)=>goals.filter(g=>this.isOffensive(g.type)===offensive).length;
+        const offMax=Math.max(count(locked,true),this.config.maxOffensiveGoals),holdMax=Math.max(count(locked,false),this.config.maxHoldGoals);
+        // Explicit legacy test/config override only; normal UI uses independent limits.
+        const max=this.config.maxActiveGoals==null?offMax+holdMax:Math.max(locked.length,this.config.maxActiveGoals);
         const optional=candidates.filter(g=>!lockedKeys.has(g.key)),plans=[];
         const enumerate=(chosen,next)=>{
             const goals=locked.concat(chosen);
@@ -465,8 +547,9 @@ class GraphStrategicPlanner
                 const result=this.evaluatePortfolio(goals,available,maps);
                 if(result){result.trialGoals=goals;plans.push(result);}
             }
-            if(goals.length===max)return;
-            for(let i=next;i<optional.length;i++)if(!goals.some(g=>this.goalsConflict(g,optional[i])))
+            if(goals.length>=max)return;
+            for(let i=next;i<optional.length;i++)if(!goals.some(g=>this.goalsConflict(g,optional[i]))&&
+                (this.isOffensive(optional[i].type)?count(goals,true)<offMax:count(goals,false)<holdMax))
                 enumerate(chosen.concat(optional[i]),i+1);
         };
         enumerate([],0);
@@ -689,6 +772,7 @@ class GraphStrategicPlanner
 			this.assignments.delete(u);this.releaseAssemblyOrder(u,state.key);
 		}
 		state.initialGroup=[...fighting];state.activeMembers=state.initialGroup.slice();state.reinforcementMembers=[];
+        if(state.plannedStrength!=null)state.plannedStrength=report.strength;
 	}
 	beginAssault(state,report)
 	{
@@ -747,10 +831,10 @@ class GraphStrategicPlanner
         {
             // Optional wait has its own fixed short deadline, not renewed as
             // different lagging units approach. Never wait beyond phase deadline.
-            state.optionalWaitDeadline??=Math.min(deadline,this.turn+cfg.optionalLagWaitTurns);
+            state.optionalWaitDeadline??=state.plannedStrength!=null?deadline:Math.min(deadline,this.turn+cfg.optionalLagWaitTurns);
             if(state.assembly&&this.turn<state.optionalWaitDeadline&&
                 this.pendingWithin(report,state.optionalWaitDeadline).length)
-            {record(waiting?'WAIT_REINFORCEMENTS':'CONTINUE_ASSEMBLING','sufficient force; nearby optional members');return;}
+            {record(waiting?'WAIT_REINFORCEMENTS':'CONTINUE_ASSEMBLING','sufficient force; waiting for planned members');return;}
             this.departAssembly(state,report,graph,reserved,deadline);return;
         }
         // No optional timer carry-over if the opponent grows stronger again.
@@ -930,7 +1014,7 @@ class GraphStrategicPlanner
         state.targetPlayerIndex=g.type==='ATTACK_WIZARD'?players.indexOf(g.target.player):null;
         state.targetId=g.target?.id??null;state.zoneId=g.zoneId;state.x=g.x;state.y=g.y;
         state.phase='ASSEMBLING';state.status=state.phase;state.assemblyStage=0;
-        const result=this.assemblyPlanner.select(members,g,graph,this.turn);
+        const result=g.assemblyDraft?.result||this.assemblyPlanner.select(members,g,graph,this.turn);
         this.setAssemblySelection(state,result,'initial assembly');
         if(this.rejectAssembly(state,result,'no path to objective'))return;
         this.restrictAssemblyMembers(state,result,g.required);
@@ -948,8 +1032,12 @@ class GraphStrategicPlanner
             state.readiness=Math.min(1,state.assignedStrength/required);return;
         }
         state.routeRefinement=null;
+        state.plannedStrength=state.assignedStrength;
         if(!state.assembly){this.readyCheck(state,graph,reserved);return;}
         state.assemblyStartTurn=this.turn;
+        state.assemblyDeadline=g.assemblyDraft?.deadline??null;
+        state.assemblyHardDeadline=this.turn+this.config.maxAssemblyTurns;
+        state.optionalWaitDeadline=null;state.assemblyExtensionUsed=false;
         // All members may already be inside the chosen compact area.
         this.advanceOperation(state,graph,reserved);
     }
@@ -1084,6 +1172,200 @@ class GraphStrategicPlanner
         }
     }
 
+	// A fresh HOLD assignment must not use a route through another hostile room.
+	assessHoldRoutes(candidates,available,maps,graph)
+	{
+		for(const g of candidates)if(g.type==='HOLD_ZONE')
+		{
+			const safety=this.assemblyPlanner.safety(g,graph);
+			g.holdEligible=new Set(available.filter(u=>this.areaAt(graph,u.mapX,u.mapY)===g.zoneId||
+				!this.assemblyPlanner.unsafeRoute(this.pathFromMap(u,g,maps),safety,true)));
+		}
+	}
+
+	// Capacity is a conservative physical bound, not a second tactical slot allocator.
+	// Incoming units count; never intentionally overbook the same room.
+	holdReserveEdge(u,g,maps,graph,assignments,cache=null)
+	{
+		const planner=this.assemblyPlanner,travel=this.travelTurns(u,g,maps);
+		if(!Number.isFinite(travel)||!this.zone(g.zoneId,graph))return null;
+		if(g.holdEligible?!g.holdEligible.has(u):planner.unsafeRoute(this.pathFromMap(u,g,maps),planner.safety(g,graph),true))return null;
+		const cacheKey=u.id+':'+g.key;
+		let capacity=cache?.get(cacheKey);
+		if(capacity==null)
+		{
+			capacity=0;
+			for(let y=0;y<graph.height;y++)for(let x=0;x<graph.width;x++)if(this.areaAt(graph,x,y)===g.zoneId&&planner.passable(x,y,[u],0,graph))capacity++;
+			cache?.set(cacheKey,capacity);
+		}
+		const outsiders=this.ai.player.units.filter(v=>!v.died&&v!==u&&!g.assigned.some(a=>a.unit===v)&&this.areaAt(graph,v.mapX,v.mapY)===g.zoneId&&assignments.get(v)!==g.key).length;
+		if(g.assigned.length+outsiders>=capacity)return null;
+		return {eta:travel,quality:1/(1+travel/this.config.travelTau)};
+	}
+
+	// Prepare a draft with the MINIMUM roster before allocating extras. Its clock
+	// cannot be extended by a late reinforcement. The actual operation is committed later.
+	assemblyDraft(g,graph,pool)
+	{
+		const members=g.assigned.map(a=>a.unit),planner=this.assemblyPlanner;
+		const holds=new Map();
+		for(const u of [...members,...pool])
+		{
+			const key=this.assignments.get(u),state=this.goals.get(key),zone=this.areaAt(graph,u.mapX,u.mapY);
+			if(state?.type!=='HOLD_ZONE'||state.zoneId!==zone||!zone)continue;
+			holds.set(zone,(holds.get(zone)||0)+this.strength(u));
+		}
+		let result=null;
+		for(const [zone,strength] of [...holds].sort((a,b)=>b[1]-a[1]||a[0]-b[0]))
+		{
+			if(strength<g.required)continue;
+			result=planner.preferredAssembly(members,g,graph,this.turn,zone);
+			if(result&&members.every(u=>planner.eta(u,result)<=this.config.maxAssemblyTurns))break;
+			result=null;
+		}
+		result??=planner.select(members,g,graph,this.turn,undefined,g.strength<g.required);
+		if(result.unsafe||result.unreachable)return null;
+		const selected=members.filter(u=>result.memberIds?.includes(u.id));
+		if(!selected.length)return null;
+		const area=result.cells?result:null;
+		// Direct READY is not an implicit rally for extra scattered soldiers.
+		if(!area)return selected.every(u=>this.areaAt(graph,u.mapX,u.mapY)===g.zoneId)?
+			{result,deadline:this.turn,memberIds:new Set(selected.map(u=>u.id)),direct:true}:null;
+		const etas=selected.map(u=>planner.eta(u,area));
+		if(etas.some(e=>!Number.isFinite(e)))return null;
+		const deadline=this.turn+Math.min(this.config.maxAssemblyTurns,Math.max(this.config.minAssemblyTurns,Math.max(0,...etas)+this.config.assemblyEtaSlack));
+		return {result,deadline,memberIds:new Set(selected.map(u=>u.id)),added:0};
+	}
+
+	// Additional allocation is separate from the pure, saturated coverage score.
+	// Proportional quotas are soft; every feasible soldier gets a useful job.
+	distributeReserves(plan,available,maps,graph)
+	{
+		const goals=plan.goals.map(g=>({...g,assigned:g.assigned.slice()})),assignments=new Map(plan.assignments);
+		const pool=new Set(available.filter(u=>!assignments.has(u)&&this.strength(u)>0));
+		const offensive=goals.filter(g=>this.isOffensive(g.type)&&!this.isCommitted(this.goals.get(g.key)));
+		const holds=goals.filter(g=>g.type==='HOLD_ZONE'),byKey=new Map(goals.map(g=>[g.key,g]));
+		const diagnostics={assignments:[],rejected:[],drafts:[]};
+		const remove=(g,u)=>{g.assigned=g.assigned.filter(a=>a.unit!==u);assignments.delete(u);pool.add(u);g.strength=g.assigned.reduce((n,a)=>n+a.strength,0);};
+		const add=(g,u,travel,kind)=>{
+			const item=this.assignmentItem(u,g,this.travelTurns(u,g,maps));
+			g.assigned.push(item);g.strength+=item.strength;assignments.set(u,g.key);pool.delete(u);
+			diagnostics.assignments.push({unitId:u.id,key:g.key,strength:item.strength,eta:travel,travel:item.travel,kind});
+		};
+		const planner=this.assemblyPlanner,drafts=new Map(),edges=new Map();
+		for(const g of offensive)
+		{
+			const draft=this.assemblyDraft(g,graph,pool);
+			if(!draft)continue;
+			for(const {unit} of [...g.assigned])if(!draft.memberIds.has(unit.id))remove(g,unit);
+			drafts.set(g.key,draft);
+			diagnostics.drafts.push({key:g.key,center:draft.result.center,deadline:draft.deadline,preferredHold:draft.result.preferredHold??null});
+		}
+		// A reserve may not make an otherwise feasible operation unsafe, too crowded,
+		// or understrength through newly discovered enemies on its own continuation.
+		const eligible=(u,g)=>{
+			const draft=drafts.get(g.key);if(!draft)return null;
+			let row=edges.get(u);if(!row){row=new Map();edges.set(u,row);}
+			if(row.has(g.key))return row.get(g.key);
+			const area=draft.result,goal=this.objective(g,graph),safety=planner.safety(goal,graph,area.safetyWizards);
+			if(draft.direct)
+			{
+				const continuation=planner.remainingPath(u,goal),ok=this.areaAt(graph,u.mapX,u.mapY)===g.zoneId&&!planner.unsafeRoute(continuation,safety,true,true);
+				const travel=this.travelTurns(u,g,maps),edge=ok&&Number.isFinite(travel)?{eta:0,continuation,quality:1/(1+travel/this.config.travelTau)}:null;row.set(g.key,edge);return edge;
+			}
+			const eta=planner.eta(u,area),path=planner.pathToArea(u,area);
+			const travel=this.travelTurns(u,g,maps);
+			let reason=!Number.isFinite(eta)||this.turn+eta>draft.deadline?'assembly deadline':!Number.isFinite(travel)?'unreachable objective':null;
+			if(!reason)reason=planner.areaRouteIssue(u,area,safety,false,path)?.reason;
+			if(!reason&&area.cells.some(k=>!planner.passable(...planner.xy(k),[u],goal.zoneId,graph)))reason='incompatible assembly mask';
+			const continuation=!reason?planner.remainingPath(u,goal,area):null;
+			if(!reason&&!continuation)reason='unreachable continuation';
+			if(reason){diagnostics.rejected.push({unitId:u.id,key:g.key,reason,eta:Number.isFinite(eta)?eta:null});row.set(g.key,null);return null;}
+			const edge={eta,continuation,quality:1/(1+travel/this.config.travelTau)};row.set(g.key,edge);return edge;
+		};
+		const capacity=(g,u,draft)=>{
+			if(draft.direct)return true;
+			const area=draft.result,n=g.assigned.length+1;
+			const outsiders=this.ai.player.units.filter(v=>!v.died&&v!==u&&!g.assigned.some(a=>a.unit===v)&&area.cells.includes(planner.key(v.mapX,v.mapY))).length;
+			const overlap=new Set(area.cells),incoming=new Set();
+			for(const other of goals)if(other!==g)
+			{
+				const otherArea=drafts.get(other.key)?.result||this.goals.get(other.key)?.assembly;
+				if(!otherArea?.cells?.some(k=>overlap.has(k)))continue;
+				for(const a of other.assigned)if(!overlap.has(planner.key(a.unit.mapX,a.unit.mapY)))incoming.add(a.unit.id);
+			}
+			return n+outsiders+incoming.size+Math.max(this.config.assemblyFreeCells,Math.ceil(n*this.config.assemblyFreeRatio))<=area.cells.length;
+		};
+		const distribute=(targets,source,kind,assessment)=>{
+			const assignedExtra=new Map(targets.map(g=>[g.key,0]));
+			const totalValue=targets.reduce((n,g)=>n+Math.max(0,g.value),0),total=source.reduce((n,u)=>n+this.strength(u),0);
+			if(!totalValue||!total)return;
+			const remaining=new Set(source);
+			while(remaining.size)
+			{
+				let best=null;
+				for(const u of remaining)for(const g of targets)
+				{
+					const edge=assessment(u,g);if(!edge)continue;
+					const quota=total*g.value/totalValue,fill=(assignedExtra.get(g.key)||0)/Math.max(.001,quota);
+					// Prefer underfilled shares, then ETA. Overflow goes to any feasible goal.
+					const score=edge.quality/(1+fill);
+					const under=fill<1;
+					if(!best||under&&!best.under||under===best.under&&(score>best.score||score===best.score&&(g.key<best.g.key||g.key===best.g.key&&u.id<best.u.id)))best={u,g,edge,score,under};
+				}
+				if(!best)break;
+				const {u,g,edge}=best;
+				add(g,u,edge.eta,kind);remaining.delete(u);assignedExtra.set(g.key,assignedExtra.get(g.key)+this.strength(u));
+				if(kind==='offensive reserve')drafts.get(g.key).paths.push(edge.continuation);
+			}
+		};
+		// Precompute the current route union once, extend only with a candidate's own path.
+		for(const g of offensive)
+		{
+			const d=drafts.get(g.key);if(d)d.paths=g.assigned.map(a=>planner.remainingPath(a.unit,this.objective(g,graph),d.direct?null:d.result));
+		}
+		const deferred=new Map();
+		distribute(offensive,[...pool],'offensive reserve',(u,g)=>{
+			const d=drafts.get(g.key),edge=eligible(u,g);if(!d||!edge)return null;
+			if(!capacity(g,u,d)){deferred.set(u.id+':'+g.key,{unitId:u.id,key:g.key,reason:'assembly capacity',eta:edge.eta});return null;}
+			const goal=this.objective(g,graph),enemy=this.enemyAssessment(goal,graph);
+			const current=this.requiredNow(goal,graph,enemy,this.routeAssessment(d.paths,goal,graph));
+			const proposed=this.requiredNow(goal,graph,enemy,this.routeAssessment([...d.paths,edge.continuation],goal,graph));
+			if(g.strength>=current&&g.strength+this.strength(u)<proposed){deferred.set(u.id+':'+g.key,{unitId:u.id,key:g.key,reason:'additional route strength',eta:edge.eta});return null;}
+			return edge;
+		});
+		diagnostics.rejected.push(...[...deferred.values()].filter(r=>!assignments.has(available.find(u=>u.id===r.unitId))));
+		for(const g of offensive)
+		{
+			const d=drafts.get(g.key);if(!d)continue;
+			const ids=g.assigned.map(a=>a.unit.id),n=ids.length;
+			d.result.memberIds=ids;
+			if(!d.direct)d.result.required=n+Math.max(this.config.assemblyFreeCells,Math.ceil(n*this.config.assemblyFreeRatio));
+			Object.assign(d.result.selection,{memberIds:ids,safeStrength:g.strength});
+			g.assemblyDraft={result:d.result,deadline:d.deadline};
+		}
+		// Surplus already in a retained HOLD should stay there if no attack needs it.
+		const holdCapacities=new Map(),holdEdge=(u,g)=>this.holdReserveEdge(u,g,maps,graph,assignments,holdCapacities);
+		for(const u of [...pool])
+		{
+			const order=this.ai.getOrder(u),g=byKey.get(this.assignments.get(u))||byKey.get(AIOrder.is(order,'hold')?order?.state?.graphGoalKey:null);
+			if(g?.type==='HOLD_ZONE'&&(this.areaAt(graph,u.mapX,u.mapY)===g.zoneId||holdEdge(u,g)))
+				add(g,u,this.travelTurns(u,g,maps),'retained HOLD reserve');
+		}
+		const oldHold=u=>this.goals.get(this.assignments.get(u))?.type==='HOLD_ZONE';
+		const guardStrength=[...pool].filter(u=>!oldHold(u)).reduce((n,u)=>n+this.strength(u),0);
+		const send=[...pool].filter(u=>offensive.length||oldHold(u)||guardStrength>=this.config.guardReserveThreshold);
+		distribute(holds,send,'HOLD reserve',holdEdge);
+		for(const g of goals)
+		{
+			g.readiness=Math.min(1,g.strength/g.required);g.supplyRatio=g.strength/g.required;
+			if(!this.isCommitted(this.goals.get(g.key)))g.status=g.type==='HOLD_ZONE'||g.strength>=g.required?'EXECUTING':'PREPARING';
+		}
+		diagnostics.assignments=diagnostics.assignments.filter(a=>[...assignments].some(([u,key])=>u.id===a.unitId&&key===a.key));
+		diagnostics.unassigned=[...pool].map(u=>u.id);diagnostics.guardStrength=[...pool].reduce((n,u)=>n+this.strength(u),0);
+		return {...plan,goals,assignments,reserveDiagnostics:diagnostics};
+	}
+
     commit(plan,graph,available,midTurn,reserved)
     {
         const next=new Map(),goals=[];
@@ -1124,6 +1406,7 @@ class GraphStrategicPlanner
             else
             {
                 state.status='EXECUTING';state.phase='EXECUTING';state.requiredStrength=g.required;
+                state.contested=!!g.contested;state.threatStrength=g.threatStrength;state.forwardValue=g.forwardValue;
                 state.assignedStrength=g.strength;state.readiness=g.readiness;
                 for(const {unit} of g.assigned)next.set(unit,g.key);
                 for(const {unit} of g.assigned)if(!reserved.has(unit))this.applyOrder(unit,g,graph);
@@ -1134,6 +1417,7 @@ class GraphStrategicPlanner
             const required=state.phase==='PREPARING'?state.requiredStrength??g.required:state.requiredAtReady??state.requiredStrength??g.required;
             goals.push({...g,assigned,strength,required,goalScore:this.goalScore({...g,required},assigned),
                 phase:state.phase,status:state.phase,assembly:state.assembly,assemblySelection:state.assemblySelection,
+                plannedStrength:state.plannedStrength,contested:state.contested,threatStrength:state.threatStrength,forwardValue:state.forwardValue,
                 readyStrength:state.readyStrength,requiredAtReady:state.requiredAtReady,
                 assemblyStage:state.assemblyStage,remainingDistance:state.remainingDistance,routeAtReady:state.routeAtReady,
                 pendingStrength:state.pendingStrength,potentialStrength:state.potentialStrength,pendingMembers:state.pendingMembers,
@@ -1147,6 +1431,24 @@ class GraphStrategicPlanner
                 const state=this.goals.get(key);
                 if(!this.isCommitted(state)||[...(state.initialGroup||[]),...(state.reinforcementMembers||[])].includes(unit.id))next.set(unit,key);
             }
+        // A failed/restricted assault releases its proposed soldiers to existing
+        // HOLDs immediately, not to another global trial or a trip back to the wizard.
+        if(plan.reserveDiagnostics)
+        {
+            const released=available.filter(u=>plan.assignments.has(u)&&!next.has(u));
+            const holds=goals.filter(g=>g.type==='HOLD_ZONE'),maps=this.unitDistances(released);
+            for(const u of released)
+            {
+                const target=holds.map(g=>({g,edge:this.holdReserveEdge(u,g,maps,graph,next)})).filter(a=>a.edge)
+                    .sort((a,b)=>b.edge.quality*b.g.value-a.edge.quality*a.g.value||a.g.key.localeCompare(b.g.key))[0];
+                if(!target)continue;
+                const {g,edge}=target,state=this.goals.get(g.key),item=this.assignmentItem(u,g,edge.eta);
+                g.assigned.push(item);g.strength+=item.strength;g.readiness=Math.min(1,g.strength/g.required);g.supplyRatio=g.strength/g.required;
+                g.goalScore=this.goalScore(g,g.assigned);state.assignedStrength=g.strength;state.readiness=g.readiness;
+                next.set(u,g.key);this.applyOrder(u,g,graph);
+                plan.reserveDiagnostics.assignments.push({unitId:u.id,key:g.key,strength:item.strength,eta:edge.eta,kind:'released assault reserve'});
+            }
+        }
         for(const unit of this.ai.player.units)
         {
             if(!unit||unit.died||unit===this.ai.player.wizard||reserved.has(unit))continue;
@@ -1160,7 +1462,8 @@ class GraphStrategicPlanner
                     // HOLD troops are reserved but continue their OLD physical
                     // HOLD duty until assembly actually begins.
                     const order=this.ai.getOrder(unit);
-                    if(!AIOrder.is(order,'hold'))this.fallbackGuard(unit);
+                    if(!AIOrder.is(order,'hold')||order?.state?.areaMode!=='graphZone'||
+                        this.areaAt(graph,unit.mapX,unit.mapY)!==order.state.zoneId)this.fallbackGuard(unit);
                 }
             }
         }
@@ -1173,6 +1476,13 @@ class GraphStrategicPlanner
         }
         this.assignments=new Map([...next].filter(([unit,key])=>!unit.died&&this.goals.has(key)&&!this.goals.get(key).finished));
         this.activeKeys=goals.map(g=>g.key);
+        if(plan.reserveDiagnostics)
+        {
+            const d=plan.reserveDiagnostics;
+            d.assignments=d.assignments.filter(a=>[...this.assignments].some(([u,key])=>u.id===a.unitId&&key===a.key));
+            d.unassigned=available.filter(u=>!this.assignments.has(u)).map(u=>u.id);
+            d.guardStrength=available.filter(u=>!this.assignments.has(u)).reduce((n,u)=>n+this.strength(u),0);
+        }
         for(const unit of this.ai.player.units)
         {
             if(!unit||unit.died||unit===this.ai.player.wizard)continue;
@@ -1254,13 +1564,14 @@ class GraphStrategicPlanner
         }
         const visible=this.visibleZones(graph),observed=this.observed(graph,visible);
         let candidates=this.generateCandidates(graph,visible,observed).filter(g=>{
-            if(!this.isCommitted(this.goals.get(g.key))&&(this.cooldowns.get(g.key)||0)>this.turn)return false;
+            if(!this.isContested(g)&&!this.isCommitted(this.goals.get(g.key))&&(this.cooldowns.get(g.key)||0)>this.turn)return false;
             return true;
         });
         const available=ai.player.units.filter(u=>u&&!u.died&&u!==ai.player.wizard&&!reserved.has(u)&&
             (!midTurn||ai.canStillAct(u)));
         const maps=this.unitDistances(available);
         this.assessCandidateRoutes(candidates,available,maps,graph);
+        this.assessHoldRoutes(candidates,available,maps,graph);
         let plans,chosen,previous;
         const choose=()=>{
             plans=this.allPortfolios(candidates,available,maps);chosen=plans[0];
@@ -1286,14 +1597,16 @@ class GraphStrategicPlanner
         if(expired.size){candidates=candidates.filter(g=>!expired.has(g.key));choose();}
         if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.portfolios(this,plans,chosen,previous,expired);
         const trial=this.evaluatePortfolio(chosen.trialGoals,available,maps,true);
+        const reason=chosen===previous&&chosen!==plans[0]?'persistence':'best allocation';
         let committed;
+        chosen=this.distributeReserves(chosen,available,maps,graph);
         this.commitAllocation=chosen.assignments;
         try{committed=this.commit(chosen,graph,available,midTurn,reserved);}
         finally{this.commitAllocation=null;}
         this.lastDecision={turn:this.turn,score:committed.reduce((n,g)=>n+g.goalScore,0),allocationScore:chosen.score,goals:committed,
             candidates,available:available.length,reserved:[...reserved],
             allocations:[...this.assignments].map(([u,key])=>({unit:u,key})),
-            allocationDiagnostics:trial?.allocationDiagnostics,alternative:plans[0]?.score,reason:chosen===previous&&chosen!==plans[0]?'persistence':'best allocation',
+            allocationDiagnostics:trial?.allocationDiagnostics,reserveDiagnostics:chosen.reserveDiagnostics,alternative:plans[0]?.score,reason,
             guardCount:available.filter(u=>!this.assignments.has(u)).length};
     }
 }

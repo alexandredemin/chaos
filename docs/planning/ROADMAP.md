@@ -1,6 +1,6 @@
 # Roadmap
 
-Рабочий порядок: S1.5.1 (AI-041, реализован, игровой тест) → S1.5.2 (AI-047, WIZARDLESS/CLEANUP) → S1.5.3 (AI-042, defensive slots) → S1.5.4 (AI-043, summon reservation) → T1 (AI-044) → T2 (AI-045) → экспериментальная настройка (AI-046). Graph S1.0–1.5.1 реализован; история в decisions. Дальнейшие идеи не являются обязательствами.
+Рабочий порядок: S1.6 (AI-048, реализовано, игровой тест открыт) → общие WIZARDLESS/CLEANUP (AI-047) → T1 (AI-044) → T2 (AI-045) → отдельный Graph S2 Moving Frontier (AI-049, D013) → экспериментальное сравнение и настройка (AI-046). Defensive slots (AI-042), summon reservation (AI-043), tactical HOLD (AI-050) остаются открытыми задачами. Graph S1.0–1.6 реализован; история в decisions. S2 не смешивать с S1 до независимого сравнения.
 
 ## Согласованный roadmap T1 — AI Game Control
 

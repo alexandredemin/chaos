@@ -54,7 +54,8 @@ const AI_STRATEGIC_GEOMETRY_CONFIG = Object.freeze({
 
 // Graph S1: provisional strategic weights. Tactical profiles are unchanged.
 const AI_GRAPH_S1_CONFIG = Object.freeze({
-    maxActiveGoals:2, maxCandidates:8, maxHoldArea:160,
+    maxOffensiveGoals:2, maxHoldGoals:2, maxOffensiveCandidates:4, maxHoldCandidates:4, maxHoldArea:160,
+    guardReserveThreshold:10, holdForwardValue:3,
     reserveDefenseTurns:3, interceptCost:12,
     attackStrengthFactor:1.25, captureStrengthFactor:1.35,
     minAttackStrength:10, minCaptureStrength:4, minHoldStrength:3, captureWizardStrength:4,

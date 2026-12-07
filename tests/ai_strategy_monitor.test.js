@@ -60,7 +60,9 @@ Events.beginTurn(human,2);assert.equal(Monitor.renderer.objects.length,0);assert
 Monitor.rows.get(p1).name.click();assert.equal(Monitor.mode,'manual');assert.equal(Monitor.renderer.player,p1);Events.beginTurn(p2,1);assert.equal(Monitor.renderer.player,p1);
 key(']');assert.equal(Monitor.selected,p2);Monitor.rows.get(p2).eye.click();assert.equal(Monitor.mode,'off');assert.equal(Monitor.renderer.objects.length,0);
 Monitor.rows.get(p2).planner.value='graph';Monitor.rows.get(p2).planner.onchange();assert.equal(p2.aiControl.id,'graph');assert.equal(p1.aiControl.id,'graph');
-Monitor.limit.value='3';Monitor.limit.onchange();assert.equal(p2.aiControl.strategicPlanner.config.maxActiveGoals,3);assert.notEqual(graph.config.maxActiveGoals,3);
+assert.equal(Monitor.offensiveLimit.value,'2');assert.equal(Monitor.holdLimit.value,'2');
+Monitor.offensiveLimit.value='3';Monitor.offensiveLimit.onchange();assert.equal(p2.aiControl.strategicPlanner.config.maxOffensiveGoals,3);assert.equal(graph.config.maxOffensiveGoals,2);
+Monitor.holdLimit.value='1';Monitor.holdLimit.onchange();assert.equal(p2.aiControl.strategicPlanner.config.maxHoldGoals,1);assert.equal(graph.config.maxHoldGoals,2);
 Monitor.setMode('auto');Events.beginTurn(p1,0);Monitor.details.open=true;Monitor.refresh();assert.match(Monitor.detail.textContent,/Candidates:/);
 // F9 export works without changing F8 debugUnit or calculating a tactical plan.
 AITest.debugUnit=human.fighter;AITest.buildPlan=()=>{throw Error('F9 must not run tactical plan');};
