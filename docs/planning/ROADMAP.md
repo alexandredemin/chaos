@@ -1,6 +1,6 @@
 # Roadmap
 
-Рабочий порядок, согласованный после S1.6: S1.7.1 Position Evaluator (AI-051, реализовано) → S1.7.2 Position & Group-based Strategy (AI-052) → ручное тестирование → SIM1/SIM2 headless (AI-053; WIZARDLESS/CLEANUP AI-047 необходим до массовых турниров) → отдельный Graph S2 Moving Frontier (AI-049, D013) → сравнение стратегий и tuning (AI-046). T1/T2 (AI-044/045) остаются отдельной проверкой настоящего игрового движка. Defensive slots (AI-042), summon reservation (AI-043), tactical HOLD (AI-050), group movement отложены. S1.6 сохраняется как отдельная baseline при реализации S1.7.2.
+Рабочий порядок, согласованный после S1.6: S1.7.1 Position Evaluator (AI-051, реализовано) → S1.7.2 Position & Group-based Strategy (AI-052, реализовано) → ручное тестирование → SIM1/SIM2 headless (AI-053; WIZARDLESS/CLEANUP AI-047 необходим до массовых турниров) → отдельный Graph S2 Moving Frontier (AI-049, D013) → сравнение стратегий и tuning (AI-046). T1/T2 (AI-044/045) остаются отдельной проверкой настоящего игрового движка. Defensive slots (AI-042), summon reservation (AI-043), tactical HOLD (AI-050), group movement отложены. S1.6 сохранён как отдельная baseline (`graph`), S1.7 — `graph17`.
 
 ## Согласованный roadmap T1 — AI Game Control
 

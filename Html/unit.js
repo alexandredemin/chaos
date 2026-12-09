@@ -37,7 +37,7 @@ class Unit extends BaseUnit
                     targetId:AIOrder.target(this.aiControl.order)?.id??null,
                     targetPos:AIOrder.targetPos(this.aiControl.order),
                     state:JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(AIOrder.state(this.aiControl.order))
-                        .filter(([k])=>['graphGoalKey','graphGoalType','assemblyKey','allowedCells','radius','areaMode','zoneId','areaVersion'].includes(k)))))}:null,
+                        .filter(([k])=>['graphGoalKey','graphGoalType','graph17','assemblyKey','allowedCells','radius','areaMode','zoneId','areaVersion'].includes(k)))))}:null,
             states: this.states.map(s => s.serialize())
         };
     }

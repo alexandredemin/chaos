@@ -440,7 +440,7 @@ const AITest = {
                 }));
             else row.append('not available');
             strategy.appendChild(row);
-            const planner=currentId==='graph'?controller?.getStrategicPlanner?.():null;
+            const planner=['graph','graph17'].includes(currentId)?controller?.getStrategicPlanner?.():null;
             if(typeof GraphStrategicPlanner!=='undefined'&&planner instanceof GraphStrategicPlanner)
             {
                 const limit=document.createElement('div');limit.style.marginTop='8px';
@@ -469,7 +469,7 @@ const AITest = {
         const visibleMode=options.some(([key])=>key===this.guardOverlayMode)?this.guardOverlayMode:'none';
         overlayRow.appendChild(this.select(options,visibleMode,v=>this.setGuardOverlayMode(v)));
         test.appendChild(overlayRow);
-        if(this.menuCategory!=='strategy'||unit.player?.aiControl?.getStrategicPlannerName?.()==='graph')
+        if(this.menuCategory!=='strategy'||['graph','graph17'].includes(unit.player?.aiControl?.getStrategicPlannerName?.()))
         {
             const overlayButtons=document.createElement('div');
             overlayButtons.appendChild(this.button('Refresh overlay',()=>this.refreshGuardOverlay(true)));
@@ -1162,6 +1162,13 @@ const AITest = {
         const interceptors=planner.ai.player.units.filter(u=>u&&!u.died&&AIOrder.is(AIStrategyView.order(u),'intercept'));
         const lines=['TURN '+d.turn+' score '+(d.score??0).toFixed(2)+' | '+(d.reason||'')+
             ' | available '+available+' | GUARD '+guardCount+' | interceptors '+interceptors.length];
+        if(d.positionPortfolio)
+        {
+            const p=d.positionPortfolio,n=AIStrategyView.number;
+            lines.push('Position S0 '+n(p.current)+' → S1 '+n(p.transition)+' → S2 '+n(p.future),
+                '  transition '+n(p.transitionDelta)+' gain '+n(p.gain)+' combat '+n(p.combatBonus)+' ETA '+n(p.eta)+' discount '+n(p.discount)+' prep '+n(p.prepBonus),
+                '  trials '+p.trials+' portfolios '+p.portfolioCount+(p.truncated?' (bounded search)':''));
+        }
         for(const g of d.goals||[])
         {
             const live=AIStrategyView.report(planner,g),ratio=Math.round(live.supplyRatio*100);
@@ -1174,6 +1181,7 @@ const AITest = {
                 (g.goalScore!=null?' score='+g.goalScore.toFixed(2):'')+
                 ' ['+live.members.map(u=>(u.config?.name||u.id)+
                     (live.detached.includes(u)?'(INT)':'')).join(',')+']');
+            for(const f of g.taskForces||[])lines.push('  TF '+f.origin+' S='+f.strength+' start='+f.startTurn+' contact='+f.contactTurn+' '+(f.launched?'launched':'waiting')+' ['+f.memberIds.join(',')+']');
 			if(g.assemblySelection)
 			{
 				const a=g.assemblySelection;

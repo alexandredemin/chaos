@@ -299,9 +299,9 @@ var GameScene = new Phaser.Class({
         for(const p of savedGame.players||[])
         {
             const ai=playersMap[p.name]?.aiControl;
-            if(!ai?.setStrategicPlanner||p.strategicPlanner!=='graph')continue;
-            ai.setStrategicPlanner('graph');
-            ai.getStrategicPlanner().restoreState(p.graphS1);
+            if(!ai?.setStrategicPlanner||!['graph','graph17'].includes(p.strategicPlanner))continue;
+            ai.setStrategicPlanner(p.strategicPlanner,true);
+            ai.getStrategicPlanner().restoreState(p.strategicPlanner==='graph17'?p.graphS17:p.graphS1);
         }
     },
 

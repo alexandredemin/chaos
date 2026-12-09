@@ -79,3 +79,11 @@ const AI_STRATEGIC_POSITION_CONFIG=Object.freeze({
 	territoryDistanceTau:8,offensiveDistanceTau:8,offensiveWizardWeight:.7,
 	referenceMove:3
 });
+
+// S1.7.2 experimental portfolio and synchronization parameters.
+const AI_GRAPH_S17_CONFIG=Object.freeze({
+	...AI_GRAPH_S1_CONFIG,strategicRisk:.6,operationTimeTau:8,
+	wizardKillValue:100,armyKillMaxValue:20,armyKillStrengthScale:10,
+	positionReplacementMargin:.65,preparationValue:.15,
+	maxOperationETA:15,maxSyncWait:8,maxAssignmentTrials:2048
+});

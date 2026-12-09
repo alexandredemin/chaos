@@ -49,3 +49,6 @@ git apply C:/path/to/chaos_fix.patch
 ```
 
 5. Сообщить изменения, причины, тесты, ограничения/несогласованные решения; после JS изменений Ctrl+F5. Обновить соответствующие docs вместе с кодом, не все подряд.
+
+## S1.7.2
+`node tests/ai_graph17.test.js`: чистые trials и совместная оценка, контакт двух TF, freeze, actual HOLD, CAPTURE→HOLD, CLEANUP, неполная feasibility, roundtrip version3. F9 registry/portfolio details и настоящий `buildGameSave()` в существующих mock suites. При ручной игре выбрать Graph S1.7 (F9) и Ctrl+F5 после патча. Сравнить S0/S1/S2, TF origin/memberIds/start/contact, отсутствие общей сборки, сохранение гарнизона и захваченной зоны, delayed/early contact, no progress, trace `positionPortfolio.truncated`. Не считать nominal ETA гарантированным временем боя.

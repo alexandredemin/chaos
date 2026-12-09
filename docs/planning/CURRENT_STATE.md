@@ -1,15 +1,15 @@
-# Текущий срез — S1.7.1 (действующий planner S1.6)
+# Текущий срез — S1.7.2
 
-База патча: `chaos(9).zip`, HEAD `b899e87` (S1.6). Ручная проверка пользователя: старт улучшился, но CAPTURE не имеет продолжения, после зачистки гарнизон уходит; общая площадка assembly заставляет ближайшие группы идти назад. Согласовано переработать S1 в позиционную стратегию с Task Forces, отдельно сохранить S1.6 для сравнения. GRAPH-D014/D015.
+База патча: `chaos(10).zip`, HEAD `c5f7255` (S1.7.1). По ручным наблюдениям S1.6 захватывал зоны без продолжения, общая assembly вызывала обратное движение передовых групп. D014/D015.
 
 ## Сейчас
 
-S1.7.1 реализован: независимый `AIStrategicPosition`/`AIPositionGeometry`, бинарная и distance-weighted безопасность/доступность, offensive position, wizard security, сравнение гипотез. F9 и trace отображают оценку, **S1.6/Legacy продолжают прежнее поведение**. Десять Node suites, включая прямое сравнение расстояний с cell BFS и mock F9. Не полный Phaser playthrough. См. [AI_POSITION](../architecture/AI_POSITION.md) и EXP-008/009.
+Три planner IDs: `legacy`, `graph` (S1.6, прежний allocator/assembly), `graph17` (S1.7). Выбор в F9/F8, отдельный save version3. S1.7.1 evaluator + S1.7.2 portfolio transition/future, combat bonuses, one TF per source HOLD, local GUARD groups, coordinated ETA contact, CAPTURE закрепление с reserved slot, CLEANUP, CONTESTED, release loss; no common rally. Default 2+2. См. [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_POSITION](../architecture/AI_POSITION.md), EXP-010. Автоматические тесты Node и mock UI, не полноценная Phaser игра.
 
 ## Далее
 
-- AI-052: второй патч S1.7.2 — отдельный planner, group allocator, transition/future portfolio score, CAPTURE/CLEANUP, HOLD lifecycle, ETA coordinated assault, без обязательной общей сборки. После обоих патчей ручное игровое тестирование. Скорость/компактность Task Forces отложены.
-- AI-053: headless cell simulator и tournament после S1.7, переиспользовать AI/правила, не моделировать Phaser. Общие WIZARDLESS/CLEANUP (AI-047) остаются необходимыми до массового benchmark.
+- AI-052: ручная проверка `graph17` на реальных картах: CAPTURE→HOLD, совместная атака, потери S1/прибыль S2, удержание рубежей, новые резервы, throughput и `truncated`. Нужны trace новых игровых эпизодов. Калибровка coefficient/ETA только по результатам. Скорость/компактность TF отложены.
+- AI-053: headless cell simulator и tournament после S1.7. Общие WIZARDLESS/CLEANUP (AI-047) до массовых benchmark.
 - Graph S2 Moving Frontier (AI-049, D013), T1/T2 для реального движка и сравнение Legacy/S1.6/S1.7/S2; тактический HOLD, Web/Glue, summon slots и tuning отдельно.
 
-Для нового чата: актуальный архив с docs, trace/snapshot по задаче, [BACKLOG](BACKLOG.md), [AI_GRAPH](../architecture/AI_GRAPH.md), [AI_POSITION](../architecture/AI_POSITION.md), [решения](../decisions/AI_GRAPH.md).
+Для нового чата: актуальный архив с docs, trace/snapshot по задаче, [BACKLOG](BACKLOG.md), [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_GRAPH](../architecture/AI_GRAPH.md), [AI_POSITION](../architecture/AI_POSITION.md), [решения](../decisions/AI_GRAPH.md).

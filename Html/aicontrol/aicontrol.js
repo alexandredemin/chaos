@@ -643,6 +643,8 @@ class AIControl
 
 	chooseNewMainGoal(unit)
 	{
+		// Retarget inside a committed operation instead of returning to the wizard after a kill.
+		if(this.getStrategicPlannerName()==='graph17'&&this.getStrategicPlanner().resumeOrder(unit))return this.getCurrentMainGoal(unit);
 		let mainGoal=null;
 		if(unit.player.wizard&&!unit.player.wizard.died)
 		{
@@ -1538,8 +1540,16 @@ class AIControl
         return this.strategicPlanner;
     }
 
-    setStrategicPlanner(id)
+    setStrategicPlanner(id,restoring=false)
     {
+        // S1.6 and S1.7 use distinct operation state machines. Do not recover
+        // one planner's graph orders as the other planner's committed operation.
+        if(!restoring&&this.strategicPlannerId!==id&&(id==='graph17'||this.strategicPlannerId==='graph17'))
+            for(const u of this.player?.units||[])if(u&&!u.died)
+            {
+                if(this.getOrder(u)?.state?.graphGoalKey)this.setOrder(u,null);
+                if(u.aiControl)u.aiControl.graphAssignment=null;
+            }
         const trace=typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy');
         const oldId=trace?this.getStrategicPlannerName():null;
         const planner=AIStrategicPlannerRegistry.create(id,this);

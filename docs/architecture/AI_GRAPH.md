@@ -1,6 +1,6 @@
 # Graph S1.6 — стратегический планировщик
 
-S1.7.1: добавлен независимый [Position Evaluator](AI_POSITION.md) и F9 diagnostics. Поведение, allocator и lifecycle S1.6 не изменены; новый planner S1.7 — следующий патч.
+S1.7.2: прежний `graph` остаётся S1.6 baseline, независимый `graph17` описан в [AI_GRAPH17](AI_GRAPH17.md), использует [Position Evaluator](AI_POSITION.md). Ниже — только прежний allocator и lifecycle S1.6, которые не изменены.
 
 ## TopologyGraph
 

@@ -1,6 +1,6 @@
 # S1.7.1 — Strategic Position Evaluator
 
-`Html/aicontrol/aistrategicposition.js` — независимый расчёт позиции для будущего Graph S1.7. В S1.7.1 используется только F9/diagnostics; действующий Graph S1.6 принимает прежние решения. Не модель боя, не новый стратегический планировщик.
+`Html/aicontrol/aistrategicposition.js` — независимый расчёт позиции для будущего Graph S1.7. В S1.7.1 использовался только F9/diagnostics; S1.7.2 `graph17` использует его для оценки trial portfolios, см. [AI_GRAPH17](AI_GRAPH17.md). Graph S1.6 принимает прежние решения. Сам модуль не модель боя и не allocator.
 
 ## Вход и контракт
 
@@ -40,4 +40,4 @@ F9 `AIStrategyView.positionEvaluation` собирает живой snapshot на
 
 `V=100*(.35*T_safe+.25*T_access+.25*F+.15*W_safe)`; произвольные положительные суммы весов нормируются. `AI_STRATEGIC_POSITION_CONFIG` в `aiconfig.js`: binary/distance=.5/.5, territory/offensive tau=8, wizardWeight=.7. Reference speed 3 — рабочая аппроксимация. Настройки экспериментальные.
 
-Добавление надёжного HOLD при фиксированных противниках не должно ухудшать позицию. Освобождение нескольких HOLD/совместный захват оценивать **вместе**, а не суммировать независимые delta. Нет боевых бонусов, дисконта времени, risk, feasibility, cost of garrison или выбора портфеля в этом модуле — они относятся к S1.7.2. См. GRAPH-D014/D015, AI-051/052.
+Добавление надёжного HOLD при фиксированных противниках не должно ухудшать позицию. Освобождение нескольких HOLD/совместный захват оценивать **вместе**, а не суммировать независимые delta. Нет боевых бонусов, дисконта времени, risk, feasibility, cost of garrison или выбора портфеля в этом модуле — они реализованы отдельно в [AI_GRAPH17](AI_GRAPH17.md). См. GRAPH-D014/D015, AI-051/052.

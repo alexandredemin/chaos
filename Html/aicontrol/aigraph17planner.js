@@ -1,0 +1,559 @@
+// S1.7: positional portfolios and independent, indivisible offensive task forces.
+// Inherit common graph observations, combat requirements and wizard defense, NOT S1.6 allocation/assembly.
+class Graph17StrategicPlanner extends GraphStrategicPlanner
+{
+	constructor(ai,config={})
+	{
+		super(ai,{...AI_GRAPH_S17_CONFIG,...config});
+		// Switching strategies is a new plan; only versioned S1.7 state can restore operations.
+		this.goals.clear();this.assignments.clear();this.activeKeys=[];
+		this.positionBased=true;
+	}
+
+	exportState(){return {...super.exportState(),version:3,config:{...this.config}};}
+	restoreState(data)
+	{
+		if(data?.version!==3)return false;
+		if(data.config)Object.assign(this.config,data.config);
+		return super.restoreState({...data,version:2});
+	}
+	isOffensive(type){return ['ATTACK_WIZARD','CAPTURE_ZONE','CLEANUP_ZONE'].includes(type);}
+	isCommitted(state){return !!state&&!state.finished&&['SCHEDULED','ASSAULT'].includes(state.phase);}
+	zoneKey(id){return 'zone:'+id;}
+	force(us){return us.reduce((n,u)=>n+this.strength(u),0);}
+	known(){return units.filter(u=>u&&!u.died&&u.player!==this.ai.player&&this.ai.isUnitKnown(u));}
+	inside(u,id,graph){return this.areaAt(graph,u.mapX,u.mapY)===id;}
+	garrison(us,g,graph)
+	{
+		// Prefer already deployed defenders, then retain stronger troops. Never split a creature.
+		const sorted=[...us].sort((a,b)=>Number(this.inside(b,g.zoneId,graph))-Number(this.inside(a,g.zoneId,graph))||this.strength(b)-this.strength(a)||a.id-b.id);
+		const result=[];let strength=0;
+		for(const u of sorted){if(strength>=g.required)break;result.push(u);strength+=this.strength(u);}
+		return result;
+	}
+
+	holdGoal(z,graph,observed,threats)
+	{
+		const key=this.zoneKey(z.id),old=this.goals.get(key),enemies=observed.enemy.get(z.id)||[];
+		const nearby=(graph.adjacency[z.id]||[]).some(id=>{const e=graph.connections[id-1];return (observed.enemy.get(e.from===z.id?e.to:e.from)||[]).length;});
+		return {key,type:'HOLD_ZONE',zoneId:z.id,x:z.x,y:z.y,value:0,
+			required:Math.max(this.config.minHoldStrength,Math.min(7,2+z.area/45)+(nearby?1:0),threats.get(z.id)||0),
+			threatStrength:threats.get(z.id)||0,contested:!!(enemies.length&&old?.type==='HOLD_ZONE'&&
+				(observed.own.get(z.id)||[]).some(u=>this.assignments.get(u)===key&&u!==this.ai.player.wizard))};
+	}
+
+	combatValue(enemies)
+	{
+		const unique=[...new Map(enemies.map(e=>[e.id,e])).values()],wizards=unique.filter(e=>e===e.player?.wizard).length;
+		const ordinary=this.force(unique.filter(e=>e!==e.player?.wizard)),c=this.config;
+		return wizards*c.wizardKillValue+c.armyKillMaxValue*ordinary/(ordinary+c.armyKillStrengthScale);
+	}
+
+	// Evaluate absolute states with a per-turn cache; candidate ranking is not the final portfolio score.
+	position(held,removed=[])
+	{
+		const hs=[...new Set(held)].sort((a,b)=>a-b),rs=[...new Set(removed)].sort((a,b)=>a-b),key=hs.join(',')+'|'+rs.join(',');
+		if(!this.positionCache.has(key))this.positionCache.set(key,this.evaluator.evaluate({heldZones:hs,removedEnemyIds:rs}));
+		return this.positionCache.get(key);
+	}
+	currentHeld(available,graph,holdGoals)
+	{
+		return holdGoals.filter(g=>this.goals.get(g.key)?.type==='HOLD_ZONE'&&!g.contested&&this.force(available.filter(u=>
+			this.assignments.get(u)===g.key&&this.inside(u,g.zoneId,graph)&&AIOrder.is(this.ai.getOrder(u),'hold')))>=g.required).map(g=>g.zoneId);
+	}
+
+	makeCandidates(graph,visible,observed,threats,enemies,holds)
+	{
+		const c=this.config,all=[],base=this.baseline,held=base.heldZones;
+		for(const h of holds)
+		{
+			const local=observed.enemy.get(h.zoneId)||[],old=this.goals.get(h.key);
+			if(!local.length||h.contested){if(this.zone(h.zoneId,graph).area<=c.maxHoldArea||old?.type==='HOLD_ZONE')all.push(h);}
+			else
+			{
+				const ordinary=this.force(local.filter(e=>e!==e.player?.wizard)),wizards=local.filter(e=>e===e.player?.wizard).length;
+				const required=this.captureRequired(ordinary,wizards);
+				all.push({...h,type:'CAPTURE_ZONE',required:Math.max(required,h.required),combatRequired:required,holdRequired:h.required,enemies:local,contested:false});
+				all.push({...h,key:'cleanup:'+h.zoneId,type:'CLEANUP_ZONE',required,combatRequired:required,enemies:local,contested:false});
+			}
+		}
+		for(const w of enemies.filter(e=>e===e.player?.wizard))
+		{
+			const id=this.zoneAt(graph,w.mapX,w.mapY);if(!visible.has(id))continue;
+			const g={key:this.keyOfWizard(w),type:'ATTACK_WIZARD',zoneId:id,x:w.mapX,y:w.mapY,target:w,targetId:w.id,enemies:[w]};
+			g.required=this.requiredNow(g,graph);g.combatRequired=g.required;all.push(g);
+		}
+		for(const g of all)
+		{
+			const occupies=g.type==='HOLD_ZONE'||g.type==='CAPTURE_ZONE';
+			const next=occupies?held.concat(g.zoneId):held;
+			const removed=this.isOffensive(g.type)?(g.enemies||[]).map(e=>e.id):[];
+			g.value=Math.max(0,this.position(next,removed).score-base.score)+this.combatValue(g.enemies||[]);
+			if(g.type==='HOLD_ZONE'&&held.includes(g.zoneId))g.value=Math.max(g.value,base.score-this.position(held.filter(z=>z!==g.zoneId)).score);
+		}
+		// Preserve mandatory operations and existing HOLD candidates. Rank a HOLD also by its best pair,
+		// so a mutually complementary cut is not pruned solely because its individual gain is small.
+		const hs=all.filter(g=>g.type==='HOLD_ZONE');
+		for(const g of hs)g.rank=Math.max(g.value,...hs.filter(h=>h!==g).map(h=>(this.position(held.concat(g.zoneId,h.zoneId)).score-base.score)/2));
+		const mandatory=[],optional=[];
+		for(const g of all)
+		{
+			const state=this.goals.get(g.key);
+			if(this.isCommitted(state)||g.contested||g.type==='HOLD_ZONE'&&state?.type==='HOLD_ZONE'&&state.pinUntil>=this.turn)mandatory.push(g);
+			else if((this.cooldowns.get(g.key)||0)<=this.turn)optional.push(g);
+		}
+		// A committed capture can outlive its enemies while the group is entering the room.
+		for(const state of this.goals.values())if(this.isCommitted(state)&&!mandatory.some(g=>g.key===state.key))
+		{
+			const g=this.liveGoal(state,graph,enemies);if(g)mandatory.push(g);
+		}
+		// A zone key may be a committed CAPTURE even when generation offers HOLD instead.
+		for(let i=mandatory.length-1;i>=0;i--)
+		{
+			const g=mandatory[i],s=this.goals.get(g.key);
+			if(this.isCommitted(s))mandatory[i]=this.liveGoal(s,graph,enemies);
+		}
+		const chosen=optional.filter(g=>g.type==='HOLD_ZONE'&&this.goals.get(g.key)?.type==='HOLD_ZONE');
+		for(const offensive of [true,false])
+		{
+			const limit=offensive?c.maxOffensiveCandidates:c.maxHoldCandidates;
+			const sorted=optional.filter(g=>this.isOffensive(g.type)===offensive).sort((a,b)=>(b.rank??b.value)-(a.rank??a.value)||a.key.localeCompare(b.key));
+			for(const g of sorted.slice(0,limit))if(!chosen.includes(g))chosen.push(g);
+		}
+		for(const g of [...chosen])if(['CAPTURE_ZONE','CLEANUP_ZONE'].includes(g.type))
+		{
+			const alt=optional.find(h=>h.zoneId===g.zoneId&&['CAPTURE_ZONE','CLEANUP_ZONE'].includes(h.type)&&h.type!==g.type);
+			if(alt&&!chosen.includes(alt))chosen.push(alt);
+		}
+		return {mandatory:mandatory.filter(Boolean),optional:chosen.filter(g=>!mandatory.some(m=>m?.key===g.key))};
+	}
+
+	liveGoal(state,graph,enemies)
+	{
+		const z=this.zone(state.zoneId,graph);if(!z)return null;
+		const target=state.type==='ATTACK_WIZARD'?enemies.find(e=>e.id===state.targetId):null;
+		if(state.type==='ATTACK_WIZARD'&&!target)return null;
+		const local=state.type==='ATTACK_WIZARD'?[target]:enemies.filter(e=>this.inside(e,state.zoneId,graph));
+		return {key:state.key,type:state.type,zoneId:target?this.zoneAt(graph,target.mapX,target.mapY):state.zoneId,
+			x:target?target.mapX:z.x,y:target?target.mapY:z.y,target,targetId:target?.id,enemies:local,
+			required:state.requiredStrength,holdRequired:state.holdRequired,value:state.goalValue??0};
+	}
+
+	// Build one indivisible offensive force per physical origin. Incoming HOLD troops
+	// do not teleport to their intended room. Surplus of an existing HOLD stays local.
+	buildForces(pool,graph)
+	{
+		const groups=new Map();
+		for(const u of pool)
+		{
+			const area=this.areaAt(graph,u.mapX,u.mapY),origin=area?'zone:'+area:'corridor:'+this.zoneAt(graph,u.mapX,u.mapY);
+			if(!groups.has(origin))groups.set(origin,{origin,zoneId:area,members:[]});
+			groups.get(origin).members.push(u);
+		}
+		return [...groups.values()].sort((a,b)=>a.origin.localeCompare(b.origin));
+	}
+
+	// Trial threat calculations read the frozen known-enemy list, never the mutable visibility API.
+	assessRoutes(paths,g,ctx,mean=false)
+	{
+		const counts=new Map(),W=ctx.graph.width;
+		for(const path of paths.filter(Boolean))
+		{
+			const cells=new Set(path.cells.map(([x,y])=>y*W+x)),areas=new Set(path.cells.map(([x,y])=>this.areaAt(ctx.graph,x,y)).filter(Boolean));
+			for(const e of ctx.enemies)
+			{
+				const area=this.areaAt(ctx.graph,e.mapX,e.mapY);
+				if(e===g.target||e.id===g.targetId||area===g.zoneId)continue;
+				if(cells.has(e.mapY*W+e.mapX)||area&&areas.has(area))counts.set(e.id,(counts.get(e.id)||0)+1);
+			}
+		}
+		let ordinary=0,wizards=0;
+		for(const e of ctx.enemies)if(counts.has(e.id))
+		{
+			const w=mean?counts.get(e.id)/Math.max(1,paths.length):1;
+			if(e===e.player?.wizard)wizards+=w;else ordinary+=w*this.strength(e);
+		}
+		return {ordinary,wizards,enemyIds:[...counts.keys()],routeCount:paths.length};
+	}
+	required17(g,ctx,route)
+	{
+		const local=ctx.enemies.filter(e=>this.inside(e,g.zoneId,ctx.graph));
+		const ordinary=this.force(local.filter(e=>e!==e.player?.wizard)),wizards=local.filter(e=>e===e.player?.wizard&&e!==g.target).length;
+		return Math.max(g.holdRequired||0,this.requiredNow(g,ctx.graph,{ordinary,wizards},route));
+	}
+
+	// Per-unit routes reuse Dijkstra; ETA is to first expected combat contact, not a common rally.
+	forceEdge(group,g,ctx)
+	{
+		const key=g.key+'|'+group.members.map(u=>u.id).join(',');if(ctx.edges.has(key))return ctx.edges.get(key);
+		const paths=[],contacts=[];let arrival=0,contact=0;
+		const objectiveArea=g.target?this.areaAt(ctx.graph,g.target.mapX,g.target.mapY):g.zoneId;
+		const localEnemy=new Set(ctx.enemies.map(e=>e.mapY*ctx.graph.width+e.mapX));
+		const hostile=new Set(ctx.enemies.map(e=>this.areaAt(ctx.graph,e.mapX,e.mapY)).filter(Boolean));
+		for(const u of group.members)
+		{
+			const travel=this.travelTurns(u,g,ctx.maps),path=this.pathFromMap(u,g,ctx.maps);
+			if(!path||!Number.isFinite(travel)){ctx.edges.set(key,null);return null;}
+			paths.push(path);arrival=Math.max(arrival,Math.ceil(travel));
+			const speed=Math.max(1,u.config?.features?.move||1),d=ctx.maps.get(u),dist=d?.distances||d;
+			const first=path.cells.find(([x,y])=>{const z=this.areaAt(ctx.graph,x,y);return (objectiveArea>0&&z===objectiveArea)||hostile.has(z)||localEnemy.has(y*ctx.graph.width+x);});
+			const inside=(objectiveArea>0&&this.inside(u,objectiveArea,ctx.graph))||hostile.has(this.areaAt(ctx.graph,u.mapX,u.mapY));
+			const eta=inside?0:first?Math.ceil(Math.max(0,(dist[first[1]][first[0]]-1))/speed):Math.ceil(travel);
+			contacts.push(eta);contact=Math.max(contact,eta);
+		}
+		const risk=this.assessRoutes(paths,g,ctx,true),union=this.assessRoutes(paths,g,ctx),strength=this.force(group.members);
+		// Each independently moving force must be strong enough for known resistance before
+		// the shared objective. At the objective itself the forces can combine.
+		if(strength<union.ordinary*this.config.captureStrengthFactor+union.wizards*this.config.captureWizardStrength)
+		{ctx.edges.set(key,null);return null;}
+		const result={group,paths,eta:contact,arrival,minContact:Math.min(...contacts),risk,strength};
+		ctx.edges.set(key,result);return result;
+	}
+
+	// A chosen force is atomic. No recruitment into a scheduled or launched operation.
+	operation(g,edges,ctx)
+	{
+		if(!edges.length)return null;
+		const route={routeCount:edges.reduce((n,e)=>n+e.paths.length,0)};
+		const ids=new Set(edges.flatMap(e=>e.risk.enemyIds));
+		const routeEnemies=ctx.enemies.filter(e=>ids.has(e.id));
+		route.enemyIds=[...ids];route.ordinary=this.force(routeEnemies.filter(e=>e!==e.player?.wizard));route.wizards=routeEnemies.filter(e=>e===e.player?.wizard).length;
+		const required=this.required17(g,ctx,route);
+		const strength=edges.reduce((n,e)=>n+e.strength,0),contact=Math.max(...edges.map(e=>e.eta));
+		// Delay only groups that can wait safely. The deadline bounds remote dependencies.
+		if(contact>this.config.maxOperationETA||edges.some(e=>contact-e.eta>this.config.maxSyncWait))return null;
+		if(edges.some(e=>e.minContact===0&&contact>e.eta))return null;
+		const eta=Math.max(...edges.map(e=>contact-e.eta+e.arrival));
+		return {required,strength,eta,route,ready:strength>=required,forces:edges.map(e=>({origin:e.group.origin,zoneId:e.group.zoneId,
+			memberIds:e.group.members.map(u=>u.id),eta:e.eta,arrivalETA:e.arrival,startTurn:this.turn+contact-e.eta,
+			contactTurn:this.turn+contact,strength:e.strength,launched:false}))};
+	}
+
+	// Pure portfolio trial. Existing garrisons are reserved before forming offensive groups.
+	trial(goals,ctx,accept)
+	{
+		const holds=goals.filter(g=>g.type==='HOLD_ZONE'),attacks=goals.filter(g=>this.isOffensive(g.type));
+		const locked=attacks.filter(g=>this.isCommitted(this.goals.get(g.key))),fresh=attacks.filter(g=>!locked.includes(g));
+		const base=new Map(),pool=new Set(ctx.available);
+		for(const g of locked)
+		{
+			const s=this.goals.get(g.key),us=this.members(s.initialGroup).filter(u=>pool.has(u));
+			for(const u of us){base.set(u,g.key);pool.delete(u);}
+		}
+		for(const g of holds)
+		{
+			const old=[...pool].filter(u=>this.assignments.get(u)===g.key&&this.goals.get(g.key)?.type==='HOLD_ZONE'&&(g.holdEligible.has(u)||g.contested&&this.inside(u,g.zoneId,ctx.graph)));
+			const keep=g.contested?old:this.garrison(old,g,ctx.graph);
+			for(const u of keep){base.set(u,g.key);pool.delete(u);}
+		}
+		// New/deficient HOLD can reserve a minimum from uncommitted local GUARD troops
+		// before grouping the remainder. Do not cut an existing HOLD surplus into two forces.
+		const oldHoldOrigin=u=>[...this.goals.values()].some(s=>s.type==='HOLD_ZONE'&&this.inside(u,s.zoneId,ctx.graph));
+		for(const g of [...holds].sort((a,b)=>Number(b.contested)-Number(a.contested)||b.value-a.value||a.key.localeCompare(b.key)))
+		{
+			const kept=[...base].filter(([,k])=>k===g.key).map(([u])=>u);let strength=this.force(kept),count=kept.length;
+			const candidates=[...pool].filter(u=>g.holdEligible.has(u)&&(!oldHoldOrigin(u)||this.inside(u,g.zoneId,ctx.graph)))
+				.sort((a,b)=>Number(this.inside(b,g.zoneId,ctx.graph))-Number(this.inside(a,g.zoneId,ctx.graph))||this.travelTurns(a,g,ctx.maps)-this.travelTurns(b,g,ctx.maps)||a.id-b.id);
+			for(const u of candidates){if(strength>=g.required||count>=g.capacity)break;base.set(u,g.key);pool.delete(u);strength+=this.strength(u);count++;}
+		}
+		const groups=fresh.length?this.buildForces([...pool],ctx.graph):[],edges=groups.map(group=>fresh.map(g=>this.forceEdge(group,g,ctx)));
+		const selected=fresh.map(()=>[]),chosen=new Map(base),limit=this.config.maxAssignmentTrials;
+		let visited=0;
+		const walk=i=>{
+			if(visited>=limit){ctx.truncated=true;return;}
+			if(i===groups.length)
+			{
+				visited++;ctx.trials++;this.finishTrial(goals,holds,locked,fresh,selected,chosen,ctx,accept);return;
+			}
+			const targets=fresh.map((g,j)=>({j,value:g.value/(1+(edges[i][j]?.eta??Infinity)/this.config.operationTimeTau)})).filter(a=>edges[i][a.j]).sort((a,b)=>b.value-a.value);
+			for(const {j} of targets)
+			{
+				selected[j].push(edges[i][j]);for(const u of groups[i].members)chosen.set(u,fresh[j].key);
+				walk(i+1);selected[j].pop();for(const u of groups[i].members)chosen.delete(u);
+			}
+			walk(i+1);
+		};
+		walk(0);
+	}
+
+	finishTrial(goals,holds,locked,fresh,selected,chosen,ctx,accept)
+	{
+		const assignments=new Map(chosen),ops=new Map(),details=[],removed=[],futureHeld=[],transitionHeld=[];
+		let time=0,preparing=0,prepBonus=0,combat=[];
+		for(const g of locked)
+		{
+			const state=this.goals.get(g.key),members=this.members(state.initialGroup).filter(u=>!ctx.reserved.has(u));
+			const reachable=members.filter(u=>Number.isFinite(this.travelTurns(u,g,ctx.maps)));
+			const strength=this.force(reachable),route=this.assessRoutes(reachable.map(u=>this.pathFromMap(u,g,ctx.maps)),g,ctx);
+			const required=this.required17(g,ctx,route),ready=strength>=required;
+			const eta=Math.max(0,...reachable.map(u=>Math.max(0,(state.taskForces?.find(f=>f.memberIds.includes(u.id)&&!f.launched)?.startTurn??this.turn)-this.turn)+Math.ceil(this.travelTurns(u,g,ctx.maps))));
+			ops.set(g.key,{strength:this.force(members),required,ready,eta,forces:state.taskForces,route,locked:true});
+		}
+		for(let i=0;i<fresh.length;i++)
+		{
+			const g=fresh[i],op=this.operation(g,selected[i],ctx);if(!op)return;
+			if(!op.ready)
+			{
+				if(++preparing>1||this.isCommitted(this.goals.get(g.key)))return;
+				// Do not mobilize away from a retained/abandoned HOLD for an understrength operation.
+				if(selected[i].some(e=>e.group.members.some(u=>this.goals.get(this.assignments.get(u))?.type==='HOLD_ZONE'&&
+					!holds.some(h=>h.key===this.assignments.get(u)))))return;
+				const ratio=Math.min(1,op.strength/op.required);
+				prepBonus+=this.config.preparationValue*Math.min(g.value,20)*this.readinessValue(g,ratio)/(1+op.eta/this.config.operationTimeTau);
+			}
+			ops.set(g.key,op);
+		}
+		// Fill minimum HOLD garrisons using remaining units, prefer actual occupants and shortest ETA.
+		const membersOf=g=>[...assignments].filter(([,k])=>k===g.key).map(([u])=>u);
+		const free=()=>ctx.available.filter(u=>!assignments.has(u));
+		const addHold=(g,u)=>{assignments.set(u,g.key);};
+		for(const g of [...holds].sort((a,b)=>Number(b.contested)-Number(a.contested)||b.value-a.value||a.key.localeCompare(b.key)))
+		{
+			let strength=this.force(membersOf(g));
+			const options=free().filter(u=>g.holdEligible.has(u)).sort((a,b)=>Number(this.inside(b,g.zoneId,ctx.graph))-Number(this.inside(a,g.zoneId,ctx.graph))||this.travelTurns(a,g,ctx.maps)-this.travelTurns(b,g,ctx.maps)||a.id-b.id);
+			for(const u of options){if(strength>=g.required||membersOf(g).length>=g.capacity)break;addHold(g,u);strength+=this.strength(u);}
+			if(strength<g.required&&!g.contested&&this.goals.get(g.key)?.type!=='HOLD_ZONE')return;
+		}
+		// Keep unneeded surplus in its existing HOLD, send released groups and eligible GUARD batches forward.
+		for(const u of free())
+		{
+			const h=holds.find(g=>this.assignments.get(u)===g.key&&g.holdEligible.has(u));
+			if(h&&membersOf(h).length<h.capacity)addHold(h,u);
+		}
+		const batch=this.force(free())>=this.config.guardReserveThreshold||fresh.length>0;
+		for(const u of free())
+		{
+			if(!batch&&this.goals.get(this.assignments.get(u))?.type!=='HOLD_ZONE')continue;
+			const options=holds.filter(g=>g.holdEligible.has(u)&&membersOf(g).length<g.capacity).sort((a,b)=>
+				(b.value+1)/(1+this.travelTurns(u,b,ctx.maps)/this.config.travelTau)/(1+this.force(membersOf(b)))-
+				(a.value+1)/(1+this.travelTurns(u,a,ctx.maps)/this.config.travelTau)/(1+this.force(membersOf(a)))||a.key.localeCompare(b.key));
+			if(options.length)addHold(options[0],u);
+		}
+		for(const g of holds)
+		{
+			const us=membersOf(g),strength=this.force(us),inside=this.force(us.filter(u=>this.inside(u,g.zoneId,ctx.graph)));
+			if(inside>=g.required&&!g.contested&&this.baseline.heldZones.includes(g.zoneId))transitionHeld.push(g.zoneId);
+			if(strength>=g.required&&!g.contested)
+			{
+				futureHeld.push(g.zoneId);let arrived=inside;
+				for(const u of us.filter(u=>!this.inside(u,g.zoneId,ctx.graph)).sort((a,b)=>this.travelTurns(a,g,ctx.maps)-this.travelTurns(b,g,ctx.maps)))
+				{if(arrived>=g.required)break;time=Math.max(time,Math.ceil(this.travelTurns(u,g,ctx.maps)));arrived+=this.strength(u);}
+			}
+			details.push({...g,strength,status:'EXECUTING',assigned:us.map(u=>this.assignmentItem(u,g,this.travelTurns(u,g,ctx.maps)))});
+		}
+		for(const g of locked.concat(fresh))
+		{
+			const op=ops.get(g.key),us=membersOf(g);
+			if(op.ready)
+			{
+				removed.push(...(g.enemies||[]).map(e=>e.id));combat.push(...(g.enemies||[]));time=Math.max(time,op.eta);
+				if(g.type==='CAPTURE_ZONE')futureHeld.push(g.zoneId);
+			}
+			details.push({...g,required:op.required,strength:op.strength,status:op.locked?this.goals.get(g.key).phase:op.ready?'SCHEDULED':'PREPARING',op,
+				assigned:us.map(u=>this.assignmentItem(u,g,this.travelTurns(u,g,ctx.maps)))});
+		}
+		const now=this.position(transitionHeld),after=this.position(futureHeld,removed),loss=now.score-this.baseline.score,gain=after.score-now.score;
+		if(preparing&&loss<-1e-8)return;
+		const bonus=this.combatValue(combat),discount=1/(1+time/this.config.operationTimeTau);
+		const score=loss+this.config.strategicRisk*discount*(gain+bonus)+prepBonus;
+		const evaluation={current:this.baseline.score,transition:now.score,future:after.score,transitionDelta:loss,gain,combatBonus:bonus,eta:time,discount,prepBonus,score,
+			transitionHeld:now.heldZones,futureHeld:after.heldZones,removedEnemyIds:[...new Set(removed)],components:{current:this.baseline.components,transition:now.components,future:after.components}};
+		// For equal scores, prefer less obligatory garrison, then more participating offensive force and less unused force.
+		const cost=holds.reduce((n,g)=>n+g.required,0)+details.filter(g=>g.type==='CAPTURE_ZONE').reduce((n,g)=>n+(g.holdRequired||0),0),offensive=details.filter(g=>this.isOffensive(g.type)&&g.op.ready).reduce((n,g)=>n+g.strength,0);
+		const tie=[-cost,offensive,this.force([...assignments.keys()])];
+		accept({goals:details,assignments,score,evaluation,tie});
+	}
+
+	compatible(goals,g)
+	{
+		return !goals.some(h=>h.key===g.key||h.zoneId===g.zoneId&&(h.type!=='HOLD_ZONE'||g.type!=='HOLD_ZONE'));
+	}
+	withinLimits(goals)
+	{
+		// CAPTURE reserves a future HOLD slot, even while the operation is running.
+		return goals.filter(g=>this.isOffensive(g.type)).length<=this.config.maxOffensiveGoals&&
+			goals.filter(g=>g.type==='HOLD_ZONE'||g.type==='CAPTURE_ZONE').length<=this.config.maxHoldGoals;
+	}
+	better(a,b)
+	{
+		if(!b)return true;if(Math.abs(a.score-b.score)>1e-8)return a.score>b.score;
+		for(let i=0;i<a.tie.length;i++)if(a.tie[i]!==b.tie[i])return a.tie[i]>b.tie[i];return false;
+	}
+	selectPortfolio(candidates,ctx)
+	{
+		let best=null,previous=null;const plans=[],old=new Set(this.activeKeys);
+		const same=p=>p.goals.length===old.size&&p.goals.every(g=>old.has(g.key)&&this.goals.get(g.key)?.type===g.type);
+		const visit=(gs,start)=>{
+			let local=null;this.trial(gs,ctx,p=>{if(this.better(p,local))local=p;});
+			if(local){plans.push(local);if(this.better(local,best))best=local;if(same(local)&&this.better(local,previous))previous=local;}
+			for(let i=start;i<candidates.optional.length;i++)
+			{
+				const g=candidates.optional[i],next=gs.concat(g);
+				if(this.compatible(gs,g)&&this.withinLimits(next))visit(next,i+1);
+			}
+		};
+		visit(candidates.mandatory,0);
+		const redundantRelease=previous&&best&&Math.abs(best.score-previous.score)<1e-8&&best.tie[0]>previous.tie[0];
+		const chosen=previous&&best&&!redundantRelease&&best.score<previous.score+this.config.positionReplacementMargin?previous:best;
+		return {chosen,plans,best,previous};
+	}
+
+	// Stable orders: waiting groups hold where they already are; launched groups never rally elsewhere.
+	writeOrder(u,state,graph,enemies)
+	{
+		const ai=this.ai,old=ai.getOrder(u),z=this.zone(state.zoneId,graph),tf=state.taskForces?.find(f=>f.memberIds.includes(u.id));
+		let type='hold',target=null,pos=z?[z.x,z.y]:[u.mapX,u.mapY],options={state:{graphGoalKey:state.key,graphGoalType:state.type,graph17:true}};
+		if(state.type==='HOLD_ZONE')Object.assign(options,{areaMode:'graphZone',state:{...options.state,areaMode:'graphZone',zoneId:state.zoneId}});
+		else if(state.phase==='PREPARING'||tf&&!tf.launched)
+		{
+			const origin=tf?.zoneId||this.areaAt(graph,u.mapX,u.mapY),room=this.zone(origin,graph);
+			if(room&&this.inside(u,origin,graph)){pos=[room.x,room.y];Object.assign(options,{areaMode:'graphZone',state:{...options.state,areaMode:'graphZone',zoneId:origin}});}
+			else {pos=state.waitPositions?.[u.id]||[u.mapX,u.mapY];options.radius=1;}
+		}
+		else
+		{
+			const g=this.liveGoal(state,graph,enemies);
+			if(g)target=state.type==='ATTACK_WIZARD'?g.target:this.captureTarget(u,g,graph);
+			if(target){type='engage';pos=[target.mapX,target.mapY];options.reason=state.type==='CLEANUP_ZONE'?'cleanup':'attack';}
+			else if(state.type==='CAPTURE_ZONE'&&z){Object.assign(options,{areaMode:'graphZone',state:{...options.state,areaMode:'graphZone',zoneId:state.zoneId}});}
+			else {pos=[u.mapX,u.mapY];options.radius=1;}
+		}
+		const os=old?.state,ns=options.state;
+		if(AIOrder.type(old)===type&&AIOrder.target(old)===target&&os?.graph17&&os.graphGoalKey===state.key&&os.graphGoalType===state.type&&os.areaMode===ns.areaMode&&os.zoneId===ns.zoneId&&
+			(type==='engage'||AIOrder.targetPos(old)?.join(',')===pos.join(',')))return;
+		if(type==='engage')ai.setEngageOrder(u,target,options);else ai.setHoldOrder(u,pos,options);
+	}
+
+	resumeOrder(unit)
+	{
+		const s=this.goals.get(this.assignments.get(unit));
+		if(!s||s.finished||!this.lastGraph)return false;
+		this.writeOrder(unit,s,this.lastGraph,this.known());return true;
+	}
+
+	advance(graph,enemies,reserved,holdGoals)
+	{
+		for(const s of [...this.goals.values()])if(this.isOffensive(s.type))
+		{
+			if(s.phase==='PREPARING')
+			{
+				const strength=this.force(this.members(s.initialGroup).filter(u=>!reserved.has(u)));
+				if(this.turn-(s.lastProgressTurn??s.createdTurn??this.turn)>this.config.preparingTimeout&&strength<=(s.lastStrength??0)+this.config.minProgress)
+				{this.endOperation(s,'ABORTED','preparation timeout',this.config.preparingCooldownTurns);this.goals.delete(s.key);}
+				continue;
+			}
+			const members=this.members(s.initialGroup),live=members.filter(u=>!reserved.has(u)),g=this.liveGoal(s,graph,enemies);
+			const target=s.type==='ATTACK_WIZARD'?units.find(u=>u.id===s.targetId):null;
+			const local=enemies.filter(e=>this.inside(e,s.zoneId,graph));
+			if(s.type==='ATTACK_WIZARD'&&(!target||target.died)||s.type==='CLEANUP_ZONE'&&!local.length)
+			{this.endOperation(s,'COMPLETED',s.type==='CLEANUP_ZONE'?'zone cleared of known enemies':'objective eliminated');this.goals.delete(s.key);continue;}
+			if(s.type==='CAPTURE_ZONE'&&!local.length&&live.some(u=>this.inside(u,s.zoneId,graph)))
+			{
+				const h=holdGoals.find(h=>h.zoneId===s.zoneId),inside=live.filter(u=>this.inside(u,s.zoneId,graph));
+				if(h&&inside.length)
+				{
+					this.finishGoal(s.key,'COMPLETED','captured and secured');
+					const hold={key:s.key,type:'HOLD_ZONE',zoneId:s.zoneId,phase:'EXECUTING',status:'EXECUTING',requiredStrength:h.required,goalValue:s.goalValue,pinUntil:this.turn};
+					this.goals.set(s.key,hold);for(const u of members){this.assignments.set(u,s.key);if(!reserved.has(u))this.writeOrder(u,hold,graph,enemies);}continue;
+				}
+			}
+			if(!g||!members.length||this.force(live)<s.plannedStrength*this.config.abortLossThreshold&&this.force(live)<(g?this.requiredNow(g,graph):Infinity))
+			{this.endOperation(s,'ABORTED',!g?'target no longer known':'critical losses');this.goals.delete(s.key);continue;}
+			if(s.type==='ATTACK_WIZARD'){s.zoneId=g.zoneId;s.x=g.x;s.y=g.y;}
+			// Once started a force stays launched. No repeated postponement of other groups.
+			for(const f of s.taskForces||[])if(this.turn>=f.startTurn)f.launched=true;
+			s.phase=s.status=s.taskForces.every(f=>f.launched)?'ASSAULT':'SCHEDULED';
+		}
+	}
+
+	commit17(plan,ctx)
+	{
+		const old=this.goals,next=new Map(),assignments=new Map(plan.assignments);
+		for(const g of plan.goals)
+		{
+			const prior=old.get(g.key),members=g.assigned.map(a=>a.unit),op=g.op;
+			let s;
+			if(op?.locked)s=prior;
+			else if(g.type==='HOLD_ZONE')s={key:g.key,type:g.type,zoneId:g.zoneId,phase:'EXECUTING',status:'EXECUTING',pinUntil:prior?.pinUntil,contested:g.contested};
+			else
+			{
+				s={key:g.key,type:g.type,zoneId:g.zoneId,x:g.x,y:g.y,targetId:g.target?.id,phase:g.status,status:g.status,
+					holdRequired:g.holdRequired,taskForces:op.forces,initialGroup:members.map(u=>u.id),plannedStrength:op.strength,routeEstimate:op.route,
+					waitPositions:Object.fromEntries(members.map(u=>[u.id,[u.mapX,u.mapY]])),createdTurn:prior?.phase==='PREPARING'?prior.createdTurn:this.turn,
+					lastProgressTurn:prior?.phase==='PREPARING'&&op.strength<=(prior.lastStrength??0)+this.config.minProgress?prior.lastProgressTurn:this.turn,lastStrength:op.strength};
+				if(op.ready){for(const f of s.taskForces)if(f.startTurn<=this.turn)f.launched=true;s.phase=s.status=s.taskForces.every(f=>f.launched)?'ASSAULT':'SCHEDULED';}
+			}
+			if(op?.locked)s.routeEstimate=op.route;
+			s.requiredStrength=g.required;s.assignedStrength=g.strength;s.goalValue=g.value;s.readiness=Math.min(1,g.strength/g.required);next.set(g.key,s);
+			g.status=g.phase=s.phase;g.readiness=s.readiness;g.taskForces=s.taskForces;g.plannedStrength=s.plannedStrength;g.routeEstimate=s.routeEstimate;
+			if(g.type==='HOLD_ZONE')g.contested=s.contested;
+		}
+		for(const [key,s] of old)if(!next.has(key))this.finishGoal(key,'RELEASED','portfolio replacement');
+		// Preserve a detached interceptor's membership in a frozen roster, not in a released goal.
+		for(const u of ctx.reserved){const k=this.assignments.get(u),s=next.get(k);if(s&&this.isCommitted(s)&&s.initialGroup.includes(u.id))assignments.set(u,k);}
+		this.goals=next;this.activeKeys=[...next.keys()];this.assignments=assignments;
+		for(const u of this.ai.player.units)if(u&&!u.died&&u!==this.ai.player.wizard)
+		{
+			const s=next.get(assignments.get(u));if(u.aiControl)u.aiControl.graphAssignment=s?{key:s.key,type:s.type,phase:s.phase,status:s.status,readiness:s.readiness}:null;
+			if(ctx.reserved.has(u))continue;
+			if(s)this.writeOrder(u,s,ctx.graph,ctx.enemies);else this.fallbackGuard(u);
+		}
+	}
+
+	plan(midTurn=false)
+	{
+		const ai=this.ai;if(!midTurn)this.turn++;
+		const reserved=this.defendWizard(midTurn);
+		if(midTurn&&this.lastGraph)
+		{
+			for(const u of ai.player.units)if(u&&!u.died&&u!==ai.player.wizard&&!reserved.has(u)&&ai.canStillAct(u))
+			{
+				const control=ai.ensureUnitAIControl(u);control.target=null;control.plan=null;control.action=null;
+				if(!this.resumeOrder(u))this.fallbackGuard(u);
+			}
+			if(this.lastDecision)this.lastDecision.reserved=[...reserved];return;
+		}
+		const graph=ai.getTopologyGraph(),wizard=ai.player.wizard,enemies=this.known();
+		if(this.lastGraph&&this.lastGraph!==graph){this.goals.clear();this.assignments.clear();this.activeKeys=[];this.cooldowns.clear();ai.holdCoordinator?.areas?.clear();ai.holdCoordinator?.groups?.clear();}
+		this.lastGraph=graph;
+		const available=ai.player.units.filter(u=>u&&!u.died&&u!==wizard&&!reserved.has(u)&&this.strength(u)>0);
+		if(!graph?.free||!wizard||wizard.died||!graph.free[wizard.mapY*graph.width+wizard.mapX])
+		{
+			this.goals.clear();this.assignments.clear();this.activeKeys=[];for(const u of available){if(u.aiControl)u.aiControl.graphAssignment=null;this.fallbackGuard(u);}
+			this.lastDecision={turn:this.turn,goals:[],candidates:[],score:0,reason:'position unavailable',reserved:[...reserved]};return;
+		}
+		const visible=this.visibleZones(graph),observed=this.observed(graph,visible),threats=this.holdThreats(graph,visible,observed);
+		const holds=graph.zones.filter(z=>visible.has(z.id)).map(z=>this.holdGoal(z,graph,observed,threats));
+		this.advance(graph,enemies,reserved,holds);
+		const held=this.currentHeld(available,graph,holds);
+		this.evaluator=new AIStrategicPosition(graph,{home:[wizard.mapX,wizard.mapY],heldZones:held,enemies:enemies.map(e=>({id:e.id,x:e.mapX,y:e.mapY,wizard:e===e.player?.wizard,strength:this.strength(e)}))});
+		this.positionCache=new Map();this.baseline=this.position(held);
+		const candidates=this.makeCandidates(graph,visible,observed,threats,enemies,holds),all=candidates.mandatory.concat(candidates.optional);
+		const maps=this.unitDistances(available),ctx={graph,enemies,available,reserved,maps,edges:new Map(),trials:0,truncated:false};
+		this.assessHoldRoutes(all,available,maps,graph);
+		for(const g of all.filter(g=>g.type==='HOLD_ZONE'))
+		{
+			// Bound reinforcement by usable cells, not by the room rectangle.
+			g.capacity=0;
+			for(let i=0;i<graph.areaZone.length;i++)if(graph.areaZone[i]===g.zoneId&&graph.free[i])
+			{
+				const x=i%graph.width,y=(i/graph.width)|0,occupant=getUnitAtMap(x,y);
+				if(occupant&&(occupant===wizard||reserved.has(occupant)))continue;
+				if(available.some(u=>g.holdEligible.has(u)&&this.assemblyPlanner.passable(x,y,[u],0,graph)))g.capacity++;
+			}
+		}
+		const {chosen,plans,best,previous}=this.selectPortfolio(candidates,ctx);
+		if(!chosen)
+		{
+			// Mandatory defenders/operations must survive even if a damaged garrison cannot fill a trial.
+			for(const u of available)if(!this.resumeOrder(u))this.fallbackGuard(u);
+			this.lastDecision={turn:this.turn,goals:[],candidates:all,score:0,reason:'no feasible portfolio; preserve orders',reserved:[...reserved],available:available.length};return;
+		}
+		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.portfolios(this,plans,chosen,previous,new Set());
+		this.commit17(chosen,ctx);
+		this.lastDecision={turn:this.turn,goals:chosen.goals,candidates:all,score:chosen.score,allocationScore:chosen.score,
+			positionPortfolio:{...chosen.evaluation,trials:ctx.trials,portfolioCount:plans.length,truncated:ctx.truncated},
+			available:available.length,reserved:[...reserved],reason:chosen===previous&&chosen!==best?'position persistence':'best positional portfolio'};
+	}
+}
+AIStrategicPlannerRegistry.register('graph17',ai=>new Graph17StrategicPlanner(ai));

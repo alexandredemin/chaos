@@ -94,7 +94,7 @@ const AITraceRecorder={
 	portfolios(planner,plans,chosen,previous,expired)
 	{
 		this.record('strategy','strategy_portfolios',()=>{
-			const compact=p=>p?{score:p.score,goals:p.goals.map(g=>({key:g.key,type:g.type,strength:g.strength,required:g.required,goalScore:g.goalScore})),
+			const compact=p=>p?{score:p.score,evaluation:p.evaluation,goals:p.goals.map(g=>({key:g.key,type:g.type,strength:g.strength,required:g.required,goalScore:g.goalScore,taskForces:g.op?.forces})),
 				assignments:[...p.assignments].map(([u,key])=>[u.id,key])}:null;
 			return {player:this.player(planner.ai.player),strategicTurn:planner.turn,expired:[...expired],chosen:compact(chosen),previous:compact(previous),
 				alternatives:plans.map(compact)};

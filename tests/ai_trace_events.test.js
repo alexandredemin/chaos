@@ -23,6 +23,15 @@ Trace.attach({});Trace.set('events',true);assert.equal(saveCalls,0);assert.equal
 const records=()=>Trace.records.map(JSON.parse);
 let checkpoint=records().find(e=>e.type==='checkpoint');assert.equal(checkpoint.data.gameSave.savedMap.width,2);assert.equal(checkpoint.data.gameSave.players[0].graphS1,null);
 assert.equal(get('buildGameSave()').savedMap,null);assert.equal(plannerGets,1);get('saveGame()');assert.equal(saveCalls,1);
+// S1.7 has a separate save slot; trace still does not lazily instantiate a planner.
+{
+	const ai=p1.aiControl,oldName=ai.getStrategicPlannerName,oldGet=ai.getStrategicPlanner;
+	ai.getStrategicPlannerName=()=> 'graph17';ai.strategicPlanner={exportState:()=>({version:3,goals:[{key:'wizard:1',taskForces:[{memberIds:[7],startTurn:12}]}]})};
+	ai.getStrategicPlanner=()=>ai.strategicPlanner;
+	const saved=get('buildGameSave()').players[0];assert.equal(saved.graphS1,null);assert.equal(saved.graphS17.version,3);assert.equal(saved.graphS17.goals[0].taskForces[0].startTurn,12);
+	assert.equal(get('buildGameSave(true)').players[0].graphS17.version,3);
+	ai.getStrategicPlannerName=oldName;ai.getStrategicPlanner=oldGet;delete ai.strategicPlanner;
+}
 // Real melee and fire paths: damage/miss is recorded before subsequent callbacks.
 Unit.prototype.atackTo.call(a,1,0,true);assert.equal(b.features.health,3);assert.equal(stepCalls,1);
 let combat=records().filter(e=>e.type==='combat_result');assert.equal(combat[0].data.targetHealth,3);assert.equal(combat[0].data.damaged,true);

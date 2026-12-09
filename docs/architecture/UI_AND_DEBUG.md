@@ -42,3 +42,6 @@ S1.7.1: F9 `Position (diagnostic)` — score/100, четыре компонен�
 F9 Export snapshot, как F8, вызывает saveGame() и обновляет обычный localStorage save; trace checkpoints этого не делают. Для восстановления причин поведения предпочтителен trace, а не только snapshot.
 
 См. [TESTING](../development/TESTING.md).
+
+## S1.7.2 — дополнительные поля
+F9/F8 registry: `legacy`, `graph` (Graph S1.6), `graph17` (Graph S1.7). `positionPortfolio` — chosen actual transition future, deltas, combat bonus, ETA discount, prep, trials/portfolioCount/truncated, компоненты позиции; `taskForces` — origin, IDs, strength, startTurn/contactTurn, launched. Trace `strategy_portfolios` содержит аналогичные trial diagnostics. Позиционная live-диагностика остаётся read-only. Save version3 в `players[].graphS17`; version2 S1.6 в graphS1. При переключении между моделями stale graph orders сбрасываются.

@@ -29,7 +29,7 @@ const context=vm.createContext({console,document,players,units,map,PlayerControl
 	setTimeout:()=>{},localStorage:{getItem(){return '{"testSave":true}';}},saveGame(){saveCalls++;},
 	AICombatValue:{unitValue:u=>u.strength},AIAssemblyPlanner:class {constructor(){} }});
 function load(file){vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),context,{filename:file});}
-for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiheap.js','aicontrol/aitopologygraph.js','aicontrol/aistrategicposition.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aitracerecorder.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js','aicontrol/aicontrol.js','aicontrol/aimessages.js'])load(f);
+for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiheap.js','aicontrol/aitopologygraph.js','aicontrol/aistrategicposition.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aigraph17planner.js','aicontrol/aitracerecorder.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js','aicontrol/aicontrol.js','aicontrol/aimessages.js'])load(f);
 const get=s=>vm.runInContext(s,context),Monitor=get('AIStrategyMonitor'),AITest=get('AITest'),Order=get('AIOrder'),Events=get('ScenarioEvents'),Registry=get('AIStrategicPlannerRegistry'),Trace=get('AITraceRecorder'),AIControl=get('AIControl');
 Registry.register('legacy',ai=>({ai,plan(){throw Error('monitor must never run plan');}}));
 function makePlayer(name,control,planner='legacy',independent=false)
@@ -82,6 +82,17 @@ assert(Monitor.renderer.objects.some(o=>o.text?.startsWith('ASSEMBLY 6/5')));
 	delete p1.aiControl.isUnitKnown;delete p1.aiControl.detectedInvisibleUnits;
 	graph.goals=savedGoals;graph.activeKeys=savedKeys;graph.assignments=savedAssignments;graph.lastDecision=savedDecision;graph.lastGraph=null;
 	p1.fighter.aiControl.order=originalOrder;Monitor.refresh(true);
+}
+// Separate planner selection and diagnostic display must not run a strategy trial.
+{
+	const old=p2.aiControl.strategicPlanner;
+	Monitor.changePlanner(p2,'graph17');const newPlanner=p2.aiControl.strategicPlanner;
+	assert.equal(newPlanner.constructor.name,'Graph17StrategicPlanner');assert.equal(newPlanner.exportState().version,3);
+	newPlanner.lastDecision={turn:2,goals:[],candidates:[],score:8,positionPortfolio:{current:40,transition:35,future:55,transitionDelta:-5,gain:20,combatBonus:0,eta:4,discount:2/3,prepBonus:0,trials:27,portfolioCount:4}};
+	assert.match(get('AIStrategyView').summary(p2),/Portfolio: 40 → 35 → 55/);
+	assert.match(AITest.formatGraphDecision(newPlanner),/trials 27 portfolios 4/);
+	assert.equal(get('AIStrategyView').graphDiagnostics(newPlanner).positionPortfolio.transition,35);
+	p2.aiControl.strategicPlanner=old;p2.aiControl.id='legacy';Monitor.refresh(true);
 }
 const first=Monitor.renderer.objects.slice();Monitor.refresh();assert.equal(Monitor.renderer.objects[0],first[0]);
 // Actual movement changes live readiness and redraws only this renderer.
