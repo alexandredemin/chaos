@@ -32,3 +32,13 @@ D013: отдельная локальная expansion policy, память ко�
 
 ## AI-050 — Тактика HOLD (отложено)
 Проверить prepareApproach/directionBonus/slot scores, не реагирующий Spider при Imp в двери (EXP-006), WEB control и profile cautious. Не менять тактику до устойчивой стратегии и диагностики компонентов оценки. Не входит в S1.6.
+
+
+## AI-051 — S1.7.1 Strategic Position Evaluator (реализовано)
+D014, [AI_POSITION](../architecture/AI_POSITION.md): независимый evaluator, physical portal graph, fixed normalization, current/transition/future snapshots; F9 read-only, S1.6 не меняется. EXP-009, `ai_strategic_position.test.js` и расширенный monitor test.
+
+## AI-052 — S1.7.2 Position & Group-based Strategy (P0, согласовано, не реализовано)
+D015: отдельный planner рядом с S1.6/Legacy, portfolio + целые Task Forces; transition/future position, feasibility, risk/ETA, combat bonuses; CAPTURE закрепление/зарезервированный HOLD slot, CLEANUP освобождение, оценка совместных release/occupation. Сохранить contested/intercept, 2+2, фиксацию составов, не менять тактику. ETA synchronized contact вместо общей сборки, одна TF из каждой HOLD. Проверить save/registry/diagnostics, actual garrison, взаимодополнение/избыточность, частичную реализуемость, дальние группы и устойчивость переходов. После этого ручное сравнение с S1.6.
+
+## AI-053 — Headless Simulator / Tournament (согласовано, после S1.7)
+Node.js клеточная карта и реальный shared AI, простой SimWorld/Unit/Player adapter, очередь действий вместо рекурсивных callback, базовое движение/бой/призыв/мана, без графики, мебели/дверей/инфекции и других сложных механик. Выключать отсутствующие abilities в config. По возможности общие combat rules; seeded RNG, paired initial states, CSV/JSON stats, replay позже. Не абстрактный графовый бой, не замена T2 в Phaser. Scope/формулы и fidelity проверить на реализации. Сначала S1.7, как уточнил пользователь; endgame AI-047 нужен до массовых сравнений.

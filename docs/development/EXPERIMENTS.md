@@ -61,3 +61,12 @@ Cooldown wizard:1 -> 88. Другие события: elimination/critical losse
 | 40 | ATTACK13, HOLD7, GUARD30 | ATTACK17, CAPTURE19, HOLD9+5, GUARD0 |
 
 На 25/34 wizard attack в mock всё ещё отменяется из-за unsafe approach; допустимая реакция, не доказательство отсутствия тупиков. Нет новой полной игры Phaser или win rate. Статистика времени в mock не benchmark браузера.
+
+
+## EXP-008 — Ручная игра S1.6 (наблюдения пользователя)
+Старт улучшился: HOLD/CAPTURE и нет скопления у wizard. Затем CAPTURE заканчивается уходом из захваченной комнаты, общая assembly вынуждает соседнюю HOLD-группу идти назад. Причины/гипотеза архитектуры: цель без post-capture intent, unit allocator с общей сборкой; это описание наблюдений, новой trace выгрузки для данного эпизода нет. D014/D015.
+
+## EXP-009 — S1.7.1 Position Evaluator, Node
+База `chaos(9).zip` HEAD `b899e87`, production topology/evaluator. Десять suites, новые синтетические карты: cut/redundancy/synergy, обход 4→8 шагов без утраты reachability, два параллельных коридора даже при одной topology connection, intruder, scope, cleanup/capture, фиксированная baseline близость, несколько игроков, 32 комбинации блокировок с эталонным клеточным BFS. Проверка monotonic HOLD: одинаковый endpoint оценки security во всех состояниях. F9 mock: arriving/insufficient HOLD не рубеж, unknown invisible ignored, known invisible учтён без изменения memory/order/state.
+
+Дополнительно геометрия начального checkpoint `histiry.json` (30×30; collision по walls и 40/41 no-collision, только два wizard, условные HOLD sets): 16 зон, 13 в home component, 101 узел производного графа. На этом запуске build+snapshot ≈2.6ms, 1000 evaluate calls ≈75ms, исходный score39.18, hypothetical диапазон39.18–79.31. Это локальный Node microbenchmark одной геометрии, не performance allocator/Phaser и не фактические успешные захваты. Не экстраполировать на большие карты. S1.6 поведение не изменено; UI проверен mock, не браузером.

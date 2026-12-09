@@ -38,9 +38,46 @@ class AIStrategyView
 				y:target&&!target.died?target.mapY:decision?.y??zone?.y};
 		}).filter(Boolean);
 	}
+	// Read-only live snapshot: do not call isUnitKnown (it clears visibility memory),
+	// recalculate threats or change assignments just to display a diagnostic.
+	static positionCache=new WeakMap();
+	static positionEvaluation(planner)
+	{
+		if(typeof AIStrategicPosition==='undefined'||!planner?.lastGraph?.free)return null;
+		const graph=planner.lastGraph,player=planner.ai.player,wizard=player.wizard;
+		if(!wizard||wizard.died)return null;
+		if(typeof AITopologyRuntime!=='undefined'&&AITopologyRuntime.snapshot?.graph!==graph)return null;
+		const {width:w,height:h}=graph,x=wizard.mapX,y=wizard.mapY;
+		if(x<0||y<0||x>=w||y>=h||!graph.free[y*w+x])return null;
+		const garrisons=new Map();
+		for(const u of this.fighters(player))
+		{
+			const key=planner.assignments.get(u),g=planner.goals.get(key),order=this.order(u);
+			if(!planner.activeKeys.includes(key)||g?.finished||g?.type!=='HOLD_ZONE'||!AIOrder.is(order,'hold')||
+				order?.state?.graphGoalKey!==key||u.mapX<0||u.mapY<0||u.mapX>=w||u.mapY>=h||graph.areaZone[u.mapY*w+u.mapX]!==g.zoneId)continue;
+			garrisons.set(g.zoneId,(garrisons.get(g.zoneId)||0)+planner.strength(u));
+		}
+		const heldZones=planner.activeKeys.map(key=>planner.goals.get(key)).filter(g=>g?.type==='HOLD_ZONE'&&!g.finished&&
+			Number.isFinite(g.requiredStrength)&&g.requiredStrength>0&&(garrisons.get(g.zoneId)||0)>=g.requiredStrength).map(g=>g.zoneId);
+		const enemies=units.filter(u=>u&&!u.died&&u.player!==player&&
+			(!(planner.ai.isInvisibleUnit?.(u)??u.features?.invisible)||planner.ai.detectedInvisibleUnits?.has(u)))
+			.map(u=>({id:u.id,x:u.mapX,y:u.mapY,wizard:u===u.player?.wizard,strength:u===u.player?.wizard?0:planner.strength(u)}));
+		const snapshot={home:[x,y],heldZones,enemies},stamp=JSON.stringify(snapshot),cached=this.positionCache.get(planner);
+		if(cached?.graph===graph&&cached.stamp===stamp)return cached.result;
+		const result=new AIStrategicPosition(graph,snapshot).evaluate();
+		this.positionCache.set(planner,{graph,stamp,result});return result;
+	}
+	static positionDetails(planner)
+	{
+		const p=this.positionEvaluation(planner);if(!p)return '';
+		const n=this.number.bind(this),lines=['','Position evaluation — diagnostic only','Zone | HOLD | Hostile | Own ETA | Enemy ETA | Access | Security'];
+		for(const z of p.zones)lines.push(['Z'+z.zoneId,z.held?'yes':'-',z.hostile?'yes':'-',z.ownETA==null?'inf':n(z.ownETA),
+			z.enemyETA==null?'inf':n(z.enemyETA),n(100*z.accessibility)+'%',n(100*z.security)+'%'].join(' | '));
+		return lines.join('\n');
+	}
 	static graphDiagnostics(graph)
 	{
-		return {turn:graph.turn,activeKeys:[...(graph.activeKeys||[])],
+		return {positionEvaluation:this.positionEvaluation(graph),turn:graph.turn,activeKeys:[...(graph.activeKeys||[])],
 			assignments:[...(graph.assignments||new Map())].map(([u,key])=>[u?.id,key]),
 			goals:(graph.lastDecision?.goals||[]).map(g=>({key:g.key,type:g.type,
 				status:g.status,required:g.required,value:g.value,zoneId:g.zoneId,
@@ -79,6 +116,11 @@ class AIStrategyView
 			const d=graph.lastDecision;
 			lines.push('Strategic turn '+graph.turn+' | Score '+this.number(d?.score)+(d?.reason?' | '+d.reason:''));
             if(d?.reserveDiagnostics)lines.push('Reserve: '+d.reserveDiagnostics.assignments.length+' assignments | Unassigned strength '+this.number(d.reserveDiagnostics.guardStrength));
+			const p=this.positionEvaluation(graph),n=this.number.bind(this);
+			if(p)lines.push('Position (diagnostic) '+n(p.score)+' / 100 | Reliable HOLD: '+(p.heldZones.join(', ')||'none'),
+				'  Security '+n(100*p.components.safeTerritory)+'% ('+p.territory.safeCount+'/'+p.zoneCount+' protected) | Access '+n(100*p.components.accessibleTerritory)+'% ('+p.territory.accessibleCount+'/'+p.zoneCount+' reachable)',
+				'  Offense '+n(100*p.components.offensivePosition)+'% | Wizard security '+n(100*p.components.wizardSecurity)+'% | Known enemies '+p.knownEnemyCount);
+			else lines.push('Position (diagnostic): waiting for topology / living wizard.');
 			if(!d)lines.push('No new decision yet; showing restored/current assignments.');
 			for(const g of this.goals(graph))
 			{
@@ -350,7 +392,7 @@ const AIStrategyMonitor={
 		if(this.summary.textContent!==summary)this.summary.textContent=summary;
 		if(this.details.open)
 		{
-			const detail=graph?AITest.formatGraphDecision(graph):p?.aiControl.getStrategicPlannerName()==='graph'?'Waiting for the first Graph S1 planning call.':'Graph-specific details are unavailable for Legacy.';
+			const detail=graph?AITest.formatGraphDecision(graph)+AIStrategyView.positionDetails(graph):p?.aiControl.getStrategicPlannerName()==='graph'?'Waiting for the first Graph S1 planning call.':'Graph-specific details are unavailable for Legacy.';
 			if(this.detail.textContent!==detail)this.detail.textContent=detail;
 		}
 	}

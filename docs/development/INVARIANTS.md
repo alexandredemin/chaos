@@ -10,3 +10,5 @@
 - Gameplay: base config отдельно от runtime features, двери/locks/key/hidden reveal и иммунитеты согласованы с collision. Callback/lock завершается ровно один раз; fast mode и diagnostics не меняют игровой результат. Trace opt-in не пишет ordinary save, не изменяет планирование.
 - Генерация: явные gates и связность; диагональные контакты запрещены, ортогональный corridor along wall допустим; двери в проёмах, без DD короткого tunnel; keys вне собственной запертой комнаты. Hidden reveal обновляет tiles и collision.
 - Save: IDs/plain data вместо cyclic refs, совместимость старых состояний, topology и ephemeral caches пересчитываются. Будущие pause/tournament — safe boundary, очистка stale callbacks, tournament не перезаписывает обычный save.
+
+- Position evaluator (S1.7.1): фиксированные geometry/scope/reference enemies на весь hypothetical comparison, joint effects неаддитивны; известные враги только, реальный HOLD не равен incoming order. Добавление надёжного HOLD при фиксированных врагах не ухудшает позицию, security distance endpoint одинаков для held/unheld. Diagnostic calls не меняют знания, приказы или policy.

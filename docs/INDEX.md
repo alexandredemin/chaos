@@ -9,7 +9,7 @@
 | Игра, цикл, сохранение | [OVERVIEW](architecture/OVERVIEW.md), [GAMEPLAY](architecture/GAMEPLAY.md) | [GAMEPLAY](decisions/GAMEPLAY.md) |
 | Генерация | [MAP_GENERATION](architecture/MAP_GENERATION.md) | [MAP_GENERATION](decisions/MAP_GENERATION.md) |
 | AI | [AI_CORE](architecture/AI_CORE.md), [AI_LEGACY](architecture/AI_LEGACY.md) | [AI_CORE](decisions/AI_CORE.md) |
-| Graph S1 | [AI_GRAPH](architecture/AI_GRAPH.md) | [AI_GRAPH](decisions/AI_GRAPH.md) |
+| Graph S1 | [AI_GRAPH](architecture/AI_GRAPH.md), [AI_POSITION](architecture/AI_POSITION.md) | [AI_GRAPH](decisions/AI_GRAPH.md) |
 | Сценарии | [SCENARIOS](architecture/SCENARIOS.md) | [SCENARIOS](decisions/SCENARIOS.md) |
 | UI, диагностика | [UI_AND_DEBUG](architecture/UI_AND_DEBUG.md) | [INFRASTRUCTURE](decisions/INFRASTRUCTURE.md) |
 

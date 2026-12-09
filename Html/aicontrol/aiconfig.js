@@ -71,3 +71,11 @@ const AI_GRAPH_S1_CONFIG = Object.freeze({
     maxWaitReinforcementTurns:5, abortLossThreshold:.35,
     abortCooldownTurns:6, unsafeAssemblyCooldownTurns:3, reinforcementEtaSlack:2
 });
+
+// Independent S1.7 position evaluation; not used by the S1.6 allocator.
+const AI_STRATEGIC_POSITION_CONFIG=Object.freeze({
+	positionWeights:Object.freeze({safeTerritory:.35,accessibleTerritory:.25,offensivePosition:.25,wizardSecurity:.15}),
+	territoryBinaryWeight:.5,territoryDistanceWeight:.5,
+	territoryDistanceTau:8,offensiveDistanceTau:8,offensiveWizardWeight:.7,
+	referenceMove:3
+});

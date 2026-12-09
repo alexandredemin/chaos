@@ -16,10 +16,11 @@ Get-ChildItem tests\*.test.js | ForEach-Object {
 | `ai_assembly_fix.test.js` | standoff inclusive12, mask/capacity, fallback, relocation |
 | `ai_graph_allocation_assembly.test.js` | exact delta/математические инварианты, timeout rescue, conflicts, ETA/WAIT/save |
 | `ai_safe_assembly.test.js` | wizard/ordinary safety, exclusion, route checks, unsafe vs geometric fallback |
-| `ai_strategy_monitor.test.js` | per-player, overlay modes/hotkeys, F8 isolation, snapshot, cleanup |
+| `ai_strategy_monitor.test.js` | per-player, overlay modes/hotkeys, F8 isolation, snapshot, cleanup, S1.7.1 live position/arrived HOLD/known enemies/read-only |
 | `ai_trace_events.test.js` | channels/off/cap/checkpoints, реальные hooks в mock, export/lifecycle |
 | `ai_forward_reserves.test.js` | 2+2 limits, reserve amplification, HOLD preference, late exclusion/deadline, planned wait/freeze, threshold, 2-goal soft quota, contested/never arrived, approaching threat, save |
 | `ai_staged_assault.test.js` | Dijkstra parents, mean/union, multiple wizard/players, known enemy, safe initial gather, tactical corridor blocker, refined PREPARING, multi-stage arrival/relocation/loss/cap/save |
+| `ai_strategic_position.test.js` | key/redundant/complementary HOLD, weighted detours, corridor blockers, cleanup/capture, fixed scope, multiple players, snapshot purity, monotonicity, 32 direct cell BFS comparisons |
 
 Ранние README упоминали отдельные `ai_graph_s1.test.js`, `ai_strategic_planner.test.js` и tests pathfinding/cell policy; этих файлов в актуальной базе нет, не заявлять их запуск. При изменении shared AI добавлять targeted fixtures для Web/Glue/immunity, occupied diagnostic goal, locked doors, Traffic chains, macro-MOVE, unseen enemy, callback/F7 и defensive slots. Не подгонять тест под неправильную политику.
 

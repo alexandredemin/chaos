@@ -29,7 +29,7 @@ const context=vm.createContext({console,document,players,units,map,PlayerControl
 	setTimeout:()=>{},localStorage:{getItem(){return '{"testSave":true}';}},saveGame(){saveCalls++;},
 	AICombatValue:{unitValue:u=>u.strength},AIAssemblyPlanner:class {constructor(){} }});
 function load(file){vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),context,{filename:file});}
-for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aitracerecorder.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js','aicontrol/aicontrol.js','aicontrol/aimessages.js'])load(f);
+for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiheap.js','aicontrol/aitopologygraph.js','aicontrol/aistrategicposition.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aitracerecorder.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js','aicontrol/aicontrol.js','aicontrol/aimessages.js'])load(f);
 const get=s=>vm.runInContext(s,context),Monitor=get('AIStrategyMonitor'),AITest=get('AITest'),Order=get('AIOrder'),Events=get('ScenarioEvents'),Registry=get('AIStrategicPlannerRegistry'),Trace=get('AITraceRecorder'),AIControl=get('AIControl');
 Registry.register('legacy',ai=>({ai,plan(){throw Error('monitor must never run plan');}}));
 function makePlayer(name,control,planner='legacy',independent=false)
@@ -52,6 +52,37 @@ Monitor.attach(scene);Events.beginTurn(p1,0);key('F9');
 assert.equal(Monitor.visible,true);assert.equal(Monitor.mode,'auto');assert.equal(Monitor.rows.size,2);assert.equal(Monitor.selected,p1);assert.equal(Monitor.renderer.player,p1);
 assert.match(Monitor.summary.textContent,/Arrived now: 1\/1 \| Strength 6 \/ 5/);assert.match(Monitor.summary.textContent,/Last check: ready 0 pending 6/);
 assert(Monitor.renderer.objects.some(o=>o.text?.startsWith('ASSEMBLY 6/5')));
+// S1.7.1: live F9 position evaluation uses actual arrived HOLD and read-only knowledge.
+{
+	const saved=units.map(u=>({u,x:u.mapX,y:u.mapY,dead:u.died,invisible:u.features.invisible}));
+	const savedGoals=graph.goals,savedKeys=graph.activeKeys,savedAssignments=graph.assignments,savedDecision=graph.lastDecision;
+	const rooms=[{id:'home',x:2,y:2,w:1,h:1},{id:'hold',x:4,y:4,w:1,h:1},{id:'enemy',x:8,y:4,w:1,h:1}];
+	const floor=new Set(['2,2','3,2','4,2','4,3','4,4','5,4','6,4','7,4','8,4']);
+	graph.lastGraph=get('AITopologyGraph').build({width:30,height:30,isWall:(x,y)=>!floor.has(x+','+y),metadata:{rooms}});
+	for(const u of units)if(u.player!==p1&&u!==p2.wizard&&u!==p2.fighter)u.died=true;
+	p2.wizard.mapX=8;p2.wizard.mapY=4;p2.fighter.mapX=3;p2.fighter.mapY=2;p2.fighter.features.invisible=true;
+	const hold={key:'zone:2',type:'HOLD_ZONE',zoneId:2,phase:'EXECUTING',requiredStrength:6};
+	graph.goals=new Map([[hold.key,hold]]);graph.activeKeys=[hold.key];graph.assignments=new Map([[p1.fighter,hold.key]]);
+	graph.lastDecision={...savedDecision,goals:[]};
+	p1.fighter.aiControl.order=Order.create('hold',null,[4,4],{state:{graphGoalKey:hold.key,zoneId:2}});
+	p1.aiControl.isUnitKnown=()=>{throw Error('position diagnostics must not call mutating knowledge API');};
+	p1.aiControl.detectedInvisibleUnits=new Map();
+	const View=get('AIStrategyView'),baseline=View.positionEvaluation(graph),order=p1.fighter.aiControl.order,state=JSON.stringify(graph.exportState());
+	assert.equal(baseline.heldZones.join(','),'2');assert.equal(baseline.knownEnemyCount,1);assert.equal(baseline.wizardEnemyETA,null);
+	assert.equal(View.positionEvaluation(graph),baseline,'unchanged live input is cached');
+	Monitor.refresh(true);assert.match(Monitor.summary.textContent,/Position \(diagnostic\)/);assert.match(Monitor.summary.textContent,/Reliable HOLD: 2/);
+	assert.match(View.positionDetails(graph),/Z2 \| yes/);assert.equal(View.graphDiagnostics(graph).positionEvaluation.score,baseline.score);
+	p1.fighter.mapY=3;assert.equal(View.positionEvaluation(graph).heldZones.length,0,'incoming HOLD is not a barrier');p1.fighter.mapY=4;
+	hold.requiredStrength=7;assert.equal(View.positionEvaluation(graph).heldZones.length,0,'insufficient actual strength');hold.requiredStrength=6;
+	p1.aiControl.detectedInvisibleUnits.set(p2.fighter,2);const intruder=View.positionEvaluation(graph);
+	assert.equal(intruder.knownEnemyCount,2);assert.notEqual(intruder.wizardEnemyETA,null);assert.equal(p1.aiControl.detectedInvisibleUnits.get(p2.fighter),2);
+	p2.fighter.mapX=4;p2.fighter.mapY=4;assert.equal(View.positionEvaluation(graph).heldZones.length,0,'actual intrusion cancels topological barrier');
+	assert.equal(JSON.stringify(graph.exportState()),state);assert.equal(p1.fighter.aiControl.order,order);
+	for(const v of saved){v.u.mapX=v.x;v.u.mapY=v.y;v.u.died=v.dead;v.u.features.invisible=v.invisible;}
+	delete p1.aiControl.isUnitKnown;delete p1.aiControl.detectedInvisibleUnits;
+	graph.goals=savedGoals;graph.activeKeys=savedKeys;graph.assignments=savedAssignments;graph.lastDecision=savedDecision;graph.lastGraph=null;
+	p1.fighter.aiControl.order=originalOrder;Monitor.refresh(true);
+}
 const first=Monitor.renderer.objects.slice();Monitor.refresh();assert.equal(Monitor.renderer.objects[0],first[0]);
 // Actual movement changes live readiness and redraws only this renderer.
 p1.fighter.mapX=6;clock=250;Monitor.tick(scene);assert(first.every(o=>!o.active));assert.match(Monitor.summary.textContent,/Arrived now: 0\/1/);

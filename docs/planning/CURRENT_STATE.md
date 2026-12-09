@@ -1,16 +1,15 @@
-# Текущий срез — S1.6
+# Текущий срез — S1.7.1 (действующий planner S1.6)
 
-База патча: `chaos(8).zip`, HEAD `b1a92e8` (S1.5.1). Ручные тесты пользователя подтвердили пассивность и HOLD→GUARD при вторжении; см. EXP-006. S1.6 реализует GRAPH-D011/D012: 2 offensive + 2 HOLD, передовой резерв, batch GUARD strength10, дополнительное распределение до freeze, deadline-based admission, CONTESTED/ThreatStrength/ForwardValue, проверка альтернативных подходов. Shared tactics/Legacy/игровые правила не изменены. F9 показывает независимые лимиты и reserve diagnostics.
+База патча: `chaos(9).zip`, HEAD `b899e87` (S1.6). Ручная проверка пользователя: старт улучшился, но CAPTURE не имеет продолжения, после зачистки гарнизон уходит; общая площадка assembly заставляет ближайшие группы идти назад. Согласовано переработать S1 в позиционную стратегию с Task Forces, отдельно сохранить S1.6 для сравнения. GRAPH-D014/D015.
 
 ## Сейчас
 
-Установить патч, Ctrl+F5, провести игровые партии (Graph vs человек/Legacy). Девять Node suites и приближённая реконструкция стратегических решений EXP-007; не полноценный Phaser replay/benchmark. Проверить использование армий, сохранение гарнизонов при вторжении, фактическое прибытие усиленных групп, снабжение фронта. Сравнить guardStrength, reserve rejection, aborted reasons, duration. Тактику HOLD пока не менять.
+S1.7.1 реализован: независимый `AIStrategicPosition`/`AIPositionGeometry`, бинарная и distance-weighted безопасность/доступность, offensive position, wizard security, сравнение гипотез. F9 и trace отображают оценку, **S1.6/Legacy продолжают прежнее поведение**. Десять Node suites, включая прямое сравнение расстояний с cell BFS и mock F9. Не полный Phaser playthrough. См. [AI_POSITION](../architecture/AI_POSITION.md) и EXP-008/009.
 
 ## Далее
 
-- AI-047 (P0), общие WIZARDLESS/CLEANUP, не реализовано.
-- T1/T2 (AI-044/045): приоритет выше прежних, нужны реальные массовые сравнения.
-- AI-049: отдельный Graph S2 Moving Frontier (D013), согласована концепция, проектирование после инфраструктуры.
-- AI-042/043: defensive slots Web/Glue, summon reservation; AI-050: улучшение тактики HOLD; позже настройка AI-046.
+- AI-052: второй патч S1.7.2 — отдельный planner, group allocator, transition/future portfolio score, CAPTURE/CLEANUP, HOLD lifecycle, ETA coordinated assault, без обязательной общей сборки. После обоих патчей ручное игровое тестирование. Скорость/компактность Task Forces отложены.
+- AI-053: headless cell simulator и tournament после S1.7, переиспользовать AI/правила, не моделировать Phaser. Общие WIZARDLESS/CLEANUP (AI-047) остаются необходимыми до массового benchmark.
+- Graph S2 Moving Frontier (AI-049, D013), T1/T2 для реального движка и сравнение Legacy/S1.6/S1.7/S2; тактический HOLD, Web/Glue, summon slots и tuning отдельно.
 
-Для нового чата: актуальный архив с docs, trace/snapshot по задаче, [BACKLOG](BACKLOG.md), [AI_GRAPH](../architecture/AI_GRAPH.md), [решения](../decisions/AI_GRAPH.md).
+Для нового чата: актуальный архив с docs, trace/snapshot по задаче, [BACKLOG](BACKLOG.md), [AI_GRAPH](../architecture/AI_GRAPH.md), [AI_POSITION](../architecture/AI_POSITION.md), [решения](../decisions/AI_GRAPH.md).

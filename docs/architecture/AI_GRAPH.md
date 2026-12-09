@@ -1,5 +1,7 @@
 # Graph S1.6 — стратегический планировщик
 
+S1.7.1: добавлен независимый [Position Evaluator](AI_POSITION.md) и F9 diagnostics. Поведение, allocator и lifecycle S1.6 не изменены; новый planner S1.7 — следующий патч.
+
 ## TopologyGraph
 
 `AIStrategicGeometry`: Euclidean Distance Transform от стены, local maxima/plateaus, marker-controlled **raw watershed**. На handmade raw оказался лучше merging basins; иерархическое prominence merging сознательно не используется для рабочего Graph, оставшиеся config/старый код не доказательство его использования. Узкие комнаты без выраженного максимума и длинные коридоры могут попасть в один basin — принятое ограничение G1.
