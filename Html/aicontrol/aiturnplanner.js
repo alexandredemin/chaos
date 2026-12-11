@@ -22,7 +22,10 @@ class AIPlannerMatrixAdapter
 	build(state)
 	{
 		return this.withState(state,unit => {
-			const dmap=this.ai.getDistanceMap(unit,state.x,state.y,null,null,cell=>this.ai.canMacroMoveThroughCell(unit,cell[0],cell[1]));
+			const data=this.ai.getMultiSourceDistanceMap(unit,[[state.x,state.y]],{trackParents:true,onCell:cell=>{
+				if(state.visited?.has(cell.join(','))){if(cell[0]!==state.x||cell[1]!==state.y)this.planner.moveCycleRejected++;return false;}
+				return this.ai.canMacroMoveThroughCell(unit,cell[0],cell[1]);
+			}}),dmap=data.distances;
 			let places=this.ai.getAvailableCells(dmap,unit,null,true).filter(p=>p.dist>=0&&p.dist<=state.move);
 			places.push(...this.frontierEntries(state,unit,dmap,places));
 			if(!places.some(p=>p.cell[0]===state.x&&p.cell[1]===state.y)) places.unshift({cell:[state.x,state.y],dist:0});
@@ -47,7 +50,7 @@ class AIPlannerMatrixAdapter
 					p[name+'Score']=profile.goal*p.goalScore+profile.offense*p.offense-profile.danger*p.dangerPenalty;
 				}
 			}
-			return{dmap,gDMap,places};
+			return{dmap,gDMap,places,parents:data.parents};
 		});
 	}
 
@@ -180,6 +183,7 @@ class AITrafficRequestActionProvider extends AITurnActionProvider
 		{
 			if(dx===0&&dy===0)continue;
 			const x=state.x+dx,y=state.y+dy;
+			if(state.visited?.has(x+','+y))continue;
 			if(x<0||y<0||x>=map.width||y>=map.height)continue;
 			if(wallsLayer.getTileAt(x,y)?.properties?.collides===true)continue;
 			if(AICellPolicy.assess(unit,x,y).blocked)continue;
@@ -375,7 +379,7 @@ class AITurnPlanner
 		this.adapter=new AIPlannerMatrixAdapter(this);
 		this.providers=[new AIMoveActionProvider(this),new AIAttackActionProvider(this),new AIFireActionProvider(this),new AIGasActionProvider(this),new AIWebActionProvider(this),new AIJumpActionProvider(this)];
 		this.trafficFallback=new AITrafficRequestActionProvider(this);
-		this.matrixCache=new Map();this._terminalPositionScore=null;
+		this.matrixCache=new Map();this._terminalPositionScore=null;this.moveCycleRejected=0;
 		// Goal progress is a GEOMETRIC heuristic, not a real movement order.
 		// A moving formation or enemies guarding a narrow corridor must not make
 		// an otherwise accessible ENGAGE goal appear permanently unreachable.
@@ -386,8 +390,8 @@ class AITurnPlanner
 		this.rootGoalDistance=this.goalMap&&this.goalMap[unit.mapY]&&this.goalMap[unit.mapY][unit.mapX]!=null?this.goalMap[unit.mapY][unit.mapX]:-1;
 	}
 
-	rootState(){const u=this.unit;return{x:u.mapX,y:u.mapY,move:u.features.move,ap:u.features.abilityPoints,attackPoints:u.features.attackPoints,actionScore:0,actions:[],lastAction:null,used:new Set(),terminal:false};}
-	cacheKey(s){return s.x+','+s.y+'|'+s.move+'|'+s.ap+'|'+s.attackPoints;}
+	rootState(){const u=this.unit;return{x:u.mapX,y:u.mapY,move:u.features.move,ap:u.features.abilityPoints,attackPoints:u.features.attackPoints,actionScore:0,actions:[],lastAction:null,used:new Set(),visited:new Set(this.ai.moveHistory?this.ai.moveHistory(u):[u.mapX+','+u.mapY]),terminal:false};}
+	cacheKey(s){return s.x+','+s.y+'|'+s.move+'|'+s.ap+'|'+s.attackPoints+'|'+[...(s.visited||[])].sort().join(';');}
 	matricesFor(s){const k=this.cacheKey(s);if(!this.matrixCache.has(k))this.matrixCache.set(k,this.adapter.build(s));return this.matrixCache.get(k);}
 	knownEnemies(){return this.adapter.knownEnemies();}
 	focusScore(target,score){return this.focusTarget===target?score*1.1:score;}
@@ -446,7 +450,7 @@ class AITurnPlanner
 		return arr.slice(0,this.maxMoveCandidates);
 	}
 
-	stateKey(s){return s.x+','+s.y+'|'+[...s.used].sort().join(';')+'|'+(s.terminal?1:0);}
+	stateKey(s){return s.x+','+s.y+'|'+[...s.used].sort().join(';')+'|'+(s.terminal?1:0)+'|'+[...(s.visited||[])].sort().join(';');}
 	pruneDominated(states)
 	{
 		const groups=new Map(),kept=[];for(const s of states){const k=this.stateKey(s);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(s);}
@@ -474,22 +478,35 @@ class AITurnPlanner
 		const out=[];
 		for(const a of actions)
 		{
-			const n={...state,used:new Set(state.used),actions:state.actions.concat([a]),lastAction:a.type};
-			if(a.type==='move'){n.x=a.to[0];n.y=a.to[1];n.move=Math.max(0,n.move-a.cost);}
+			const n={...state,used:new Set(state.used),visited:new Set(state.visited||[state.x+','+state.y]),actions:state.actions.concat([a]),lastAction:a.type};
+			if(a.type==='move')
+			{
+				// Check every intermediate cell of the simulated macro, not only its endpoint.
+				const path=this.movementPath(state,a.to,ctx.matrices.parents);
+				if(!path||path.some(k=>n.visited.has(k))){this.moveCycleRejected++;continue;}
+				for(const k of path)n.visited.add(k);
+				n.x=a.to[0];n.y=a.to[1];n.move=Math.max(0,n.move-a.cost);
+			}
 			else if(a.type==='attack'){if(n.move<=0||n.attackPoints<=0)continue;n.move=Math.max(0,n.move-a.costMove);n.attackPoints=Math.max(0,n.attackPoints-a.costAttack);n.actionScore+=a.score||0;}
 			else if(a.type==='traffic_request')n.terminal=true;
 			else{if((a.costAP||0)>n.ap)continue;n.ap-=a.costAP||0;n.actionScore+=a.score||0;if(a.to){n.x=a.to[0];n.y=a.to[1];}if(a.mark)n.used.add(a.mark);if(a.terminal)n.terminal=true;}
-			// A movement-only plan that comes back to its initial position is useless.
-			if(this.isEmptyMoveCycle(n))continue;
+			// Combat actions reset history; a traffic request is not a combat action.
+			if(a.type!=='move'&&a.type!=='traffic_request')n.visited=new Set([n.x+','+n.y]);
 			out.push(n);
 		}
 		return out;
 	}
 
-	isEmptyMoveCycle(state)
+	movementPath(state,to,parents)
 	{
-		return state.actions.length>0&&state.actions.every(a=>a.type==='move')&&
-			state.x===this.unit.mapX&&state.y===this.unit.mapY;
+		if(!parents)return null;
+		const W=map.width,start=state.y*W+state.x,path=[];let k=to[1]*W+to[0];
+		while(k!==start)
+		{
+			if(k<0||path.length>=parents.length)return null;
+			path.push(k%W+','+((k/W)|0));k=parents[k];
+		}
+		return path.reverse();
 	}
 
 	isCommittedOrder()
@@ -510,7 +527,6 @@ class AITurnPlanner
 	isProgressState(state)
 	{
 		if(state==null||!state.actions||state.actions.length===0)return false;
-		if(this.isEmptyMoveCycle(state))return false;
 		// Last-resort request must be executable even if its endpoint does not
 		// itself make progress: it asks an ally to free the next cell.
 		if(state.actions[0].type==='traffic_request')return true;
@@ -520,7 +536,7 @@ class AITurnPlanner
 
 	plan()
 	{
-		this.matrixCache.clear();this._terminalPositionScore=null;
+		this.matrixCache.clear();this._terminalPositionScore=null;this.moveCycleRejected=0;
 		const root=this.rootState();let best=root,bestProgress=null,bestGuard=root,beam=[root];
 		const consider=s=>
 		{
@@ -553,6 +569,6 @@ class AITurnPlanner
 			const request=this.trafficFallback.getActions(root)[0];
 			if(request)best={...root,actions:[request],lastAction:request.type,terminal:true};
 		}
-		return{best,score:this.finalScore(best),actions:best.actions};
+		return{best,score:this.finalScore(best),actions:best.actions,moveCycleRejected:this.moveCycleRejected};
 	}
 }

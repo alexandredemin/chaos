@@ -163,3 +163,51 @@ console.log('AI_GRAPH17_PASS: pure trials, joint transition score, two origins, 
 	assert.equal(equal.length,2);assert(Math.abs(equal[0].score-equal[1].score)<1e-8);assert(q.better(equal[1],equal[0]),'do not reserve a useless permanent garrison');
 }
 console.log('AI_GRAPH17_CAPTURE_VS_CLEANUP_PASS');
+
+// S1.7.3a: smooth external threat and physical entrance ETAs; no route double counting.
+{
+	const q=makePlanner(),visible=q.visibleZones(graph),zone=graph.zones[2];
+	const local=unit(enemy,47,6,6,false,4),external=unit(enemy,58,6,12,false,2),wizard=unit(third,55,6,100,true,3);
+	const Threat=cls('AIZoneThreatEvaluator'),report=()=>new Threat(q,graph,visible,[local,external,wizard]).get(3);
+	const a=report(),ext=a.enemies.find(e=>e.enemyId===external.id),wiz=a.enemies.find(e=>e.enemyId===wizard.id);
+	assert.equal(a.localThreat,6);assert.equal(ext.eta,4);assert.equal(ext.weight,.5);assert.equal(wiz.strength,4);
+	assert(Math.abs(a.total-(6+6+4*2**(-wiz.eta/4)))<1e-8);
+	external.mapX=59;const b=report();assert(b.total<a.total&&a.total-b.total<1,'no four-turn cliff');
+	const h=q.holdGoal(zone,graph,{enemy:new Map([[3,[local]]]),own:new Map()},new Threat(q,graph,visible,[local,external,wizard]));
+	assert.equal(h.required,b.total);assert(h.approachingThreat>0);
+	const goal={...h,type:'CAPTURE_ZONE',holdRequired:h.holdBase},ctx={graph,enemies:[local,external,wizard],threats:new Threat(q,graph,visible,[local,external,wizard])};
+	const without=q.required17(goal,ctx,{ordinary:0,wizards:0,enemyIds:[]}),withRoute=q.required17(goal,ctx,{ordinary:12,wizards:0,enemyIds:[external.id]});
+	assert(Math.abs(withRoute-without-1.35*12*(1-b.enemies.find(e=>e.enemyId===external.id).weight))<1e-8,'external enemy counted once, at full strength on route');
+	const nearby=unit(friend,43,6,4,false,4),slow=unit(friend,5,6,12,false,2),arrived=unit(friend,46,6,12,false,4);
+	const timingCtx={graph,maps:q.unitDistances([nearby,slow,arrived])};
+	const hold={...h,required:12};
+	const late=q.garrisonTiming(hold,[nearby,slow],timingCtx);assert(late.lateGarrison&&late.presentStrength===0&&late.incomingStrength===16&&late.garrisonReadyETA>4);
+	const timely=q.garrisonTiming(hold,[arrived],timingCtx);assert(!timely.lateGarrison&&timely.garrisonReadyETA===0);
+	// The actual portfolio does not credit control if the assigned garrison is late.
+	const outsideOnly=new Threat(q,graph,visible,[external]);
+	const newHold=q.holdGoal(zone,graph,{enemy:new Map(),own:new Map()},outsideOnly);
+	newHold.required=12;newHold.capacity=20;newHold.value=5;newHold.holdEligible=new Set([nearby,slow,arrived]);
+	q.evaluator=new (cls('AIStrategicPosition'))(graph,{home:[2,2],enemies:[{id:external.id,x:external.mapX,y:external.mapY,strength:12}]});
+	q.positionCache=new Map();q.baseline=q.position([]);
+	const trial=(available)=>{const results=[];q.trial([newHold],{graph,enemies:[external],available,maps:q.unitDistances(available),reserved:new Set(),edges:new Map(),trials:0,truncated:false},r=>results.push(r));return results[0];};
+	const slowTrial=trial([nearby,slow]),fastTrial=trial([arrived]);
+	assert(slowTrial.goals[0].lateGarrison&&!slowTrial.evaluation.futureHeld.includes(3));
+	assert(!fastTrial.goals[0].lateGarrison&&fastTrial.evaluation.futureHeld.includes(3));
+	// Dead/unknown opponents are excluded by the actual planner snapshot.
+	external.hidden=true;assert(!q.holdThreats(graph,visible,q.observed(graph,visible)).get(3).enemies.some(e=>e.enemyId===external.id));external.hidden=false;
+	local.died=true;external.died=true;wizard.died=true;nearby.died=true;slow.died=true;arrived.died=true;
+}
+// CONTESTED survives a temporary retreat to an adjacent corridor, including a save/load.
+{
+	const q=makePlanner(),def=unit(friend,45,6,8,false,4),intruder=unit(enemy,48,6,5,false,3),zone=graph.zones[2];
+	rememberHold(q,3,[def]);q.plan();assert(q.goals.get('zone:3')?.contested);
+	def.mapX=43;def.mapY=6;
+	const restored=makePlanner();assert(restored.restoreState(plain(q.exportState())));restored.plan();
+	assert(restored.goals.get('zone:3')?.contested);assert.equal(restored.assignments.get(def),'zone:3');
+	assert(AIOrder.is(ai.getOrder(def),'hold'));assert.equal(ai.getTacticalProfile(def),'balanced');
+	for(const [u,key] of restored.assignments)if(key==='zone:3'){u.mapX=5;u.mapY=6;}
+	const vis=restored.visibleZones(graph),ob=restored.observed(graph,vis);
+	assert(!restored.holdGoal(zone,graph,ob,restored.holdThreats(graph,vis,ob)).contested,'distant retreat no longer pins the zone');
+	def.died=true;intruder.died=true;
+}
+console.log('AI_GRAPH17_THREAT_CORRECTIONS_PASS: smooth ETA threat, local/wizard weighting, route dedup, garrison timing, contested roundtrip');

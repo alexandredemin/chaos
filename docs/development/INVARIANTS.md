@@ -12,3 +12,5 @@
 - Save: IDs/plain data вместо cyclic refs, совместимость старых состояний, topology и ephemeral caches пересчитываются. Будущие pause/tournament — safe boundary, очистка stale callbacks, tournament не перезаписывает обычный save.
 
 - Position evaluator (S1.7.1): фиксированные geometry/scope/reference enemies на весь hypothetical comparison, joint effects неаддитивны; известные враги только, реальный HOLD не равен incoming order. Добавление надёжного HOLD при фиксированных врагах не ухудшает позицию, security distance endpoint одинаков для held/unheld. Diagnostic calls не меняют знания, приказы или policy.
+
+- S1.7.3a: actual tactical MOVE macro не посещает клетку из непрерывной movement history, включая intermediate path; completed combat action reset, failed dispatch/replan/pass не reset. Forced traffic yield — явное исключение ради unblock, предпочитает unvisited, записывает actual step. Нет нового HOLD-boundary penalty. Zone threat local/route/external IDs без double counting; late new garrison не даёт future control, CONTESTED lock ≠ reliable current barrier.

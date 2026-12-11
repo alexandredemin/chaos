@@ -1,12 +1,16 @@
-# Текущий срез — S1.7.2
+# Текущий срез — S1.7.3a
 
-База патча: `chaos(10).zip`, HEAD `c5f7255` (S1.7.1). По ручным наблюдениям S1.6 захватывал зоны без продолжения, общая assembly вызывала обратное движение передовых групп. D014/D015.
+База патча: `chaos(20261211-210847).zip`, HEAD `466e774` (S1.7.2). По ручным наблюдениям S1.6 захватывал зоны без продолжения, общая assembly вызывала обратное движение передовых групп. D014/D015.
 
 ## Сейчас
 
 Три planner IDs: `legacy`, `graph` (S1.6, прежний allocator/assembly), `graph17` (S1.7). Выбор в F9/F8, отдельный save version3. S1.7.1 evaluator + S1.7.2 portfolio transition/future, combat bonuses, one TF per source HOLD, local GUARD groups, coordinated ETA contact, CAPTURE закрепление с reserved slot, CLEANUP, CONTESTED, release loss; no common rally. Default 2+2. См. [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_POSITION](../architecture/AI_POSITION.md), EXP-010. Автоматические тесты Node и mock UI, не полноценная Phaser игра.
 
+S1.7.3a (AI-054, D016, CORE-D008): Graph17 HOLD balanced без изменения HOLD logic, shared Beam/Macro move history, persistent CONTESTED, ETA-discounted zone threats и timely garrison. 12 Node suites; новая manual Phaser проверка ещё нужна. [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_CORE](../architecture/AI_CORE.md), EXP-011.
+
 ## Далее
+
+- AI-055: после ручного теста 3a — S1.7.3b REINFORCE_ZONE, прогноз потерь и сравнение defense/offense в портфеле (D017); пока не реализовано.
 
 - AI-052: ручная проверка `graph17` на реальных картах: CAPTURE→HOLD, совместная атака, потери S1/прибыль S2, удержание рубежей, новые резервы, throughput и `truncated`. Нужны trace новых игровых эпизодов. Калибровка coefficient/ETA только по результатам. Скорость/компактность TF отложены.
 - AI-053: headless cell simulator и tournament после S1.7. Общие WIZARDLESS/CLEANUP (AI-047) до массовых benchmark.

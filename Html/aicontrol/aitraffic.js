@@ -212,7 +212,8 @@ class AITrafficController
 	{
 		if(unit.features.move <= 0) return null;
 		let best = [];
-		let bestScore = -1;
+		let bestScore = -Infinity;
+		const history=this.ai.moveHistory?.(unit);
 
 		for(let dy=-1;dy<=1;dy++)
 			for(let dx=-1;dx<=1;dx++)
@@ -221,7 +222,8 @@ class AITrafficController
 				if(!unit.canStepTo(dx,dy)) continue;
 				const cell = [unit.mapX+dx,unit.mapY+dy];
 				if(!this.canUseCell(unit,cell[0],cell[1],unit))continue;
-				const score = this.openDegree(unit,cell[0],cell[1]);
+				// Prefer fresh cells; a forced yield may revisit only as a last resort.
+				const score = this.openDegree(unit,cell[0],cell[1])-(history?.has(cell.join(','))?9:0);
 				if(score > bestScore) {best = [cell]; bestScore = score;}
 				else if(score === bestScore) best.push(cell);
 			}
@@ -268,6 +270,7 @@ class AITrafficController
 	{
 		if(cell == null || !this.canUseCell(unit,cell[0],cell[1],unit) || !unit.canStepTo(cell[0]-unit.mapX,cell[1]-unit.mapY)) return false;
 		const state = this.getState(unit);
+		if(this.ai.moveHistory?.(unit).has(cell.join(','))&&!state.incoming&&!options.yieldDir)return false;
 
 		state.pendingStep = {
 			fromX: unit.mapX,

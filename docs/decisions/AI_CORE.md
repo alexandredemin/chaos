@@ -9,3 +9,5 @@
 - **CORE-D007 (PROPOSED, не реализовано)**: сохранять до двух legal summon cells в обычной GUARD formation, emergency override; не ограничивать число GUARD и не запрещать transit. Необходимы обсуждение occupancy/evacuation и невозможных случаев, см. AI-043.
 
 Детали реализации: [AI_CORE](../architecture/AI_CORE.md), [AI_LEGACY](../architecture/AI_LEGACY.md).
+
+- **CORE-D008 (ACCEPTED, реализовано S1.7.3a)**: заменить cautious на balanced только для реального HOLD Graph17; GUARD, ожидающая TF и S1.6/Legacy baseline без смены профиля. Не добавлять artificial penalty за выход из HOLD. Исправить чистые циклы в общем Beam/Macro между replan/pass: actual history + simulated branch history, все intermediate cells; успешная атака (включая miss) и выполненная AP-ability сбрасывают, failed action нет. Forced traffic yield предпочтительно unvisited, вынужденное исключение для прохода; ordinary traffic move не повторяет историю. EXP-011.

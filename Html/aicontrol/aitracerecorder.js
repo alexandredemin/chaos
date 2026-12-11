@@ -94,7 +94,7 @@ const AITraceRecorder={
 	portfolios(planner,plans,chosen,previous,expired)
 	{
 		this.record('strategy','strategy_portfolios',()=>{
-			const compact=p=>p?{score:p.score,evaluation:p.evaluation,goals:p.goals.map(g=>({key:g.key,type:g.type,strength:g.strength,required:g.required,goalScore:g.goalScore,taskForces:g.op?.forces})),
+			const compact=p=>p?{score:p.score,evaluation:p.evaluation,goals:p.goals.map(g=>({key:g.key,type:g.type,strength:g.strength,required:g.required,goalScore:g.goalScore,taskForces:g.op?.forces,presentStrength:g.presentStrength,incomingStrength:g.incomingStrength,garrisonReadyETA:g.garrisonReadyETA,lateGarrison:g.lateGarrison})),
 				assignments:[...p.assignments].map(([u,key])=>[u.id,key])}:null;
 			return {player:this.player(planner.ai.player),strategicTurn:planner.turn,expired:[...expired],chosen:compact(chosen),previous:compact(previous),
 				alternatives:plans.map(compact)};
@@ -103,7 +103,7 @@ const AITraceRecorder={
 	tactical(ai,u,order,goal,profile,result,testOverride,reason=null)
 	{
 		return this.record('tactics','tactical_decision',()=>({unit:this.unit(u),planner:ai.getStrategicPlannerName(),passStage:ai.passStage,
-			order:this.order(order),goal,profile,test:!!testOverride,reason,score:result?.score,
+			order:this.order(order),goal,profile,test:!!testOverride,reason,score:result?.score,moveCycleRejected:result?.moveCycleRejected,
 			plan:(result?.actions||[]).map(a=>this.action(a)),selected:this.action(result?.actions?.[0]),
 			end:result?.best?{pos:[result.best.x,result.best.y],move:result.best.move,ap:result.best.ap,actionScore:result.best.actionScore}:null}));
 	},

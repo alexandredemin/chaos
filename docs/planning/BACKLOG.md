@@ -44,3 +44,9 @@ D015: отдельный planner рядом с S1.6/Legacy, portfolio + целы
 Node.js клеточная карта и реальный shared AI, простой SimWorld/Unit/Player adapter, очередь действий вместо рекурсивных callback, базовое движение/бой/призыв/мана, без графики, мебели/дверей/инфекции и других сложных механик. Выключать отсутствующие abilities в config. По возможности общие combat rules; seeded RNG, paired initial states, CSV/JSON stats, replay позже. Не абстрактный графовый бой, не замена T2 в Phaser. Scope/формулы и fidelity проверить на реализации. Сначала S1.7, как уточнил пользователь; endgame AI-047 нужен до массовых сравнений.
 
 AI-052 implementation: [AI_GRAPH17](../architecture/AI_GRAPH17.md), EXP-010, `ai_graph17.test.js`, F9/save tests. Следующий шаг — ручная игра с `graph17`, проверка фактического contact sync, замер времени allocator, оценка capture retention и распределения.
+
+## AI-054 — S1.7.3a Tactical & Threat Corrections (реализовано; ручная проверка открыта)
+D016/CORE-D008, EXP-011. Balanced только actual Graph17 HOLD, не менять slot policy или zone-boundary preference. Shared anti-cycle history, persistent CONTESTED, smooth threat, timely garrison, CAPTURE/CLEANUP external reinforcement dedup. Проверить реальные обороны, delayed arrivals и traffic chains. Остальная AI-050 остаётся отложенной.
+
+## AI-055 — S1.7.3b Defensive Operations (согласованное направление, не реализовано)
+D017: REINFORCE_ZONE в operational cap, joint forecast loss/Sbase/S2, сравнение помощи с attack/capture, arrival deadlines, retain donor garrison, no double loss credit. После теста AI-054, до симулятора.

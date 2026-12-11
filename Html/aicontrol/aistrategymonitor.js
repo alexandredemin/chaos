@@ -83,6 +83,8 @@ class AIStrategyView
 				status:g.status,required:g.required,value:g.value,zoneId:g.zoneId,taskForces:g.taskForces,
 				x:g.x,y:g.y,readiness:g.readiness,goalScore:g.goalScore,
                 contested:g.contested,threatStrength:g.threatStrength,forwardValue:g.forwardValue,plannedStrength:g.plannedStrength,
+                localThreat:g.localThreat,approachingThreat:g.approachingThreat,nearestEnemyETA:g.nearestEnemyETA,enemyArrivals:g.enemyArrivals,
+                presentStrength:g.presentStrength,incomingStrength:g.incomingStrength,garrisonReadyETA:g.garrisonReadyETA,lateGarrison:g.lateGarrison,availableReserve:g.availableReserve,
 				assigned:g.assigned?.map(a=>({unitId:a.unit.id,strength:a.strength,travel:a.travel,
 					travelFactor:a.travelFactor,switchFactor:a.switchFactor,quality:a.quality})),
 				readyStrength:g.readyStrength,pendingStrength:g.pendingStrength,potentialStrength:g.potentialStrength,
@@ -91,7 +93,7 @@ class AIStrategyView
 				assemblyDeadline:g.assemblyDeadline,assemblyHardDeadline:g.assemblyHardDeadline,
 				waitDeadline:g.waitDeadline,assemblyDecision:g.assemblyDecision,assembly:g.assembly,assemblySelection:g.assemblySelection,assemblyReserveRejected:g.assemblyReserveRejected})),
 			score:graph.lastDecision?.score,allocationScore:graph.lastDecision?.allocationScore,reason:graph.lastDecision?.reason,
-			candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required,routeEstimate:g.routeEstimate,contested:g.contested,threatStrength:g.threatStrength,forwardValue:g.forwardValue})),
+			candidates:graph.lastDecision?.candidates?.map(g=>({key:g.key,type:g.type,zoneId:g.zoneId,value:g.value,required:g.required,routeEstimate:g.routeEstimate,contested:g.contested,threatStrength:g.threatStrength,forwardValue:g.forwardValue,localThreat:g.localThreat,approachingThreat:g.approachingThreat,nearestEnemyETA:g.nearestEnemyETA,enemyArrivals:g.enemyArrivals})),
 			allocationDiagnostics:graph.lastDecision?.allocationDiagnostics,reserveDiagnostics:graph.lastDecision?.reserveDiagnostics,
 			state:graph.exportState(),events:graph.goalEvents.slice()};
 	}
@@ -128,7 +130,12 @@ class AIStrategyView
 				const live=this.report(graph,g),n=this.number.bind(this);
 				lines.push('',g.type+'  '+g.key+'  ['+g.status+(g.contested?' / CONTESTED':'')+']',
 					'  Assigned '+n(live.total)+' / '+n(g.required)+' ('+Math.round(Math.min(1,g.required>0?live.total/g.required:0)*100)+'%) | Available '+n(live.effective)+' | Value '+n(g.value));
-                if(g.type==='HOLD_ZONE')lines.push('  Threat '+n(g.threatStrength)+' | Forward value '+n(g.forwardValue));
+                if(g.type==='HOLD_ZONE')
+                {
+                    if(g.localThreat!=null)lines.push('  Threat inside '+n(g.localThreat)+' + approaching '+n(g.approachingThreat)+' | Nearest enemy ETA '+n(g.nearestEnemyETA),
+                        '  Present '+n(g.presentStrength)+' | Incoming '+n(g.incomingStrength)+' | Ready ETA '+n(g.garrisonReadyETA)+(g.lateGarrison?' / LATE':'' )+' | Reserve '+n(g.availableReserve));
+                    else lines.push('  Threat '+n(g.threatStrength)+' | Forward value '+n(g.forwardValue));
+                }
                 if(g.plannedStrength!=null)lines.push('  Planned strength '+n(g.plannedStrength));
 				if(g.assembly&&['ASSEMBLING','WAIT_REINFORCEMENTS'].includes(g.status))
 				{

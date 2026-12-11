@@ -476,6 +476,7 @@ class Unit extends BaseUnit
         {
             const step = this._scenarioStep;
             this._scenarioStep = null;
+            if(this.player.control!==PlayerControl.human)this.player.aiControl?.recordPhysicalMove?.(this,step.fromX,step.fromY,step.toX,step.toY);
             if(typeof ScenarioEvents !== 'undefined') ScenarioEvents.emitUnitPositionChange(this,step.fromX,step.fromY,step.toX,step.toY,'move');
         }
         this.updateVisability();
@@ -510,6 +511,8 @@ class Unit extends BaseUnit
         if(this.features.move < 0)this.features.move = 0;
         this.features.attackPoints--;
         if(this.features.attackPoints < 0)this.features.attackPoints = 0;
+        // A committed attack (including a miss) breaks the movement-only sequence.
+        if(this.player.control!==PlayerControl.human)this.player.aiControl?.resetMoveHistory?.(this);
         let enemyUnit = getUnitAtMap(mapX, mapY);
         let damaged = false;
         let killed = false;
@@ -692,6 +695,7 @@ class Unit extends BaseUnit
         if(abilityDef == null || abilityDef.ability == null) return false;
 
         if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','ability_started',()=>({unitId:this.id,ability:abilityType,pos:[this.mapX,this.mapY]}));
+        this._aiAbilityStartAP = this.features.abilityPoints;
         this.processedAbility = abilityDef.ability;
         this.processedAbility.start(this);
         this.processedAbility.next();
@@ -703,6 +707,10 @@ class Unit extends BaseUnit
     {
         if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','ability_ended',()=>({unitId:this.id,ability:this.processedAbility?.constructor?.name,pos:[this.mapX,this.mapY],ap:this.features.abilityPoints}));
         this.processedAbility = null;
+        // Canceled or unavailable abilities do not clear movement history.
+        if(this.player.control!==PlayerControl.human&&this.features.abilityPoints<this._aiAbilityStartAP)
+            this.player.aiControl?.resetMoveHistory?.(this);
+        this._aiAbilityStartAP=null;
         if(this.player.control === PlayerControl.human)
         {
             setInteractionScenario(userInteractionScenario.movement);

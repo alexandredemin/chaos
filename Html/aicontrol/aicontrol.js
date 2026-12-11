@@ -128,7 +128,11 @@ class AIControl
 		}
 		this.traffic.startTurn();
 		this.navigator.startTurn();
-		for(const unit of this.player.units) if(unit&&unit.aiControl) unit.aiControl.macroMove=null;
+		for(const unit of this.player.units) if(unit&&unit.aiControl)
+		{
+			unit.aiControl.macroMove=null;
+			this.resetMoveHistory(unit);
+		}
 		this.threatSystem.startTurn();
 		this.guardCoordinator.startTurn(this.guardCoordinator.getGameTurnStamp());
 		this.holdCoordinator.startTurn(this.holdCoordinator.getTurnStamp());
@@ -389,6 +393,26 @@ class AIControl
 		if(unit && unit.aiControl) unit.aiControl.macroMove = null;
 	}
 
+	// Real movement history survives replanning and traffic passes until a committed action.
+	moveHistory(unit)
+	{
+		const history=unit.aiControl?.moveHistory,key=unit.mapX+','+unit.mapY;
+		return history?.has(key)?history:new Set([...(history||[]),key]);
+	}
+
+	resetMoveHistory(unit)
+	{
+		this.ensureUnitAIControl(unit).moveHistory=new Set([unit.mapX+','+unit.mapY]);
+	}
+
+	recordPhysicalMove(unit,fromX,fromY,toX,toY)
+	{
+		const history=this.moveHistory(unit);
+		history.add(fromX+','+fromY);history.add(toX+','+toY);
+		this.ensureUnitAIControl(unit).moveHistory=history;
+	}
+
+
 	canMacroMoveThroughCell(unit,x,y)
 	{
 		// HOLD area defines strategic responsibility, not a physical movement boundary.
@@ -418,11 +442,11 @@ class AIControl
 		// When already trapped in Web/Glue, one physical escape attempt is valid
 		// even though its modeled exit cost may exceed the current movement budget.
 		// Otherwise every macro route must be executable WITHIN the movement budget.
-		const trapped=AICellPolicy.assess(unit,unit.mapX,unit.mapY).movePenalty>0;
+		const trapped=AICellPolicy.assess(unit,unit.mapX,unit.mapY).movePenalty>0,history=this.moveHistory(unit);
 		const result=AIPathfinder.findPath(unit,[unit.mapX,unit.mapY],target,{
 			maxSteps:trapped?Math.min(1,unit.features.move):Math.max(0,unit.features.move),
 			maxCost:trapped?Infinity:Math.max(0,unit.features.move),
-			canEnter:(x,y)=>this.canMacroMoveThroughCell(unit,x,y),
+			canEnter:(x,y)=>!history.has(x+','+y)&&this.canMacroMoveThroughCell(unit,x,y),
 			occupantAt:(x,y)=>getUnitAtMap(x,y),
 			occupantCost:()=>Math.max(1,unit.config?.features?.move||1)
 		});
@@ -449,7 +473,7 @@ class AIControl
 
 		let next=move.path[move.pathIndex]||null;
 		const adjacent=next!=null&&Math.abs(next[0]-unit.mapX)<=1&&Math.abs(next[1]-unit.mapY)<=1;
-		if(!adjacent)
+		if(!adjacent||this.moveHistory(unit).has(next[0]+','+next[1]))
 		{
 			move.path=this.findMacroMovePath(unit,move.target);move.pathIndex=0;
             if(move.path!=null&&move.path.length>unit.features.move)move.path=null;
@@ -685,7 +709,13 @@ class AIControl
             if(turns!=null&&turns<=3)return'balanced';
             return'cautious';
         }
-		if(type==='guard'||type==='hold')return'cautious';
+		if(type==='hold')
+		{
+			const state=AIOrder.state(order);
+			if(state?.graph17&&state.graphGoalType==='HOLD_ZONE'&&state.areaMode!=='assembly')return'balanced';
+			return'cautious';
+		}
+		if(type==='guard')return'cautious';
         return'balanced';
     }
 
@@ -1727,7 +1757,8 @@ class AIControl
         if((type==='move_to'||type==='hold')&&(!targetPos||!Number.isInteger(targetPos[0])||!Number.isInteger(targetPos[1])))
             throw new Error(type+' requires integer targetPos [x,y]');
         if(type==='engage'&&target==null)throw new Error('ENGAGE requires a target unit');
-        const old=ai.order,same=AIOrder.type(old)===type&&AIOrder.target(old)===target&&
+        const old=ai.order,oldState=AIOrder.state(old),newState=AIOrder.state(order),same=AIOrder.type(old)===type&&AIOrder.target(old)===target&&
+            (!(oldState?.graph17||newState?.graph17)||(oldState?.graph17===newState?.graph17&&oldState?.graphGoalKey===newState?.graphGoalKey&&oldState?.graphGoalType===newState?.graphGoalType))&&
             AIOrder.reason(old)===AIOrder.reason(order)&&
             ((type!=='move_to'&&type!=='hold')||String(AIOrder.targetPos(old))===String(targetPos))&&
             (type!=='move_to'||AIOrder.moveRadius(old)===AIOrder.moveRadius(order)&&AIOrder.state(old)?.assemblyKey===AIOrder.state(order)?.assemblyKey&&
