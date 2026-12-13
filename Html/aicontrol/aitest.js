@@ -440,7 +440,7 @@ const AITest = {
                 }));
             else row.append('not available');
             strategy.appendChild(row);
-            const planner=['graph','graph17'].includes(currentId)?controller?.getStrategicPlanner?.():null;
+            const planner=['graph','graph17','graph173b'].includes(currentId)?controller?.getStrategicPlanner?.():null;
             if(typeof GraphStrategicPlanner!=='undefined'&&planner instanceof GraphStrategicPlanner)
             {
                 const limit=document.createElement('div');limit.style.marginTop='8px';
@@ -469,7 +469,7 @@ const AITest = {
         const visibleMode=options.some(([key])=>key===this.guardOverlayMode)?this.guardOverlayMode:'none';
         overlayRow.appendChild(this.select(options,visibleMode,v=>this.setGuardOverlayMode(v)));
         test.appendChild(overlayRow);
-        if(this.menuCategory!=='strategy'||['graph','graph17'].includes(unit.player?.aiControl?.getStrategicPlannerName?.()))
+        if(this.menuCategory!=='strategy'||['graph','graph17','graph173b'].includes(unit.player?.aiControl?.getStrategicPlannerName?.()))
         {
             const overlayButtons=document.createElement('div');
             overlayButtons.appendChild(this.button('Refresh overlay',()=>this.refreshGuardOverlay(true)));

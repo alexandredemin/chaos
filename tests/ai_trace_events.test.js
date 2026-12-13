@@ -30,6 +30,9 @@ assert.equal(get('buildGameSave()').savedMap,null);assert.equal(plannerGets,1);g
 	ai.getStrategicPlanner=()=>ai.strategicPlanner;
 	const saved=get('buildGameSave()').players[0];assert.equal(saved.graphS1,null);assert.equal(saved.graphS17.version,3);assert.equal(saved.graphS17.goals[0].taskForces[0].startTurn,12);
 	assert.equal(get('buildGameSave(true)').players[0].graphS17.version,3);
+	ai.getStrategicPlannerName=()=> 'graph173b';ai.strategicPlanner={exportState:()=>({version:4,goals:[{key:'reinforce:3',reinforceDeadline:12}]})};
+	const defensive=get('buildGameSave()').players[0];assert.equal(defensive.graphS17,null);assert.equal(defensive.graphS1,null);assert.equal(defensive.graphS173b.version,4);
+	assert.equal(get('buildGameSave(true)').players[0].graphS173b.goals[0].reinforceDeadline,12);
 	ai.getStrategicPlannerName=oldName;ai.getStrategicPlanner=oldGet;delete ai.strategicPlanner;
 }
 // Real melee and fire paths: damage/miss is recorded before subsequent callbacks.

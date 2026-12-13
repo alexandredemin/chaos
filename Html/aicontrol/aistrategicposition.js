@@ -146,9 +146,11 @@ class AIStrategicPosition
 		return (b*binary+t*continuous)/(b+t);
 	}
 
-	maps(heldZones,removed)
+	maps(heldZones,removed,enemyNodes={})
 	{
-		const geo=this.geometry,active=this.enemies.filter(e=>!removed.has(e.id));
+		const geo=this.geometry,active=this.enemies.filter(e=>!removed.has(e.id)).map(e=>{
+			const node=enemyNodes[e.id];return Number.isInteger(node)&&geo.nodes[node]?{...e,node,zone:geo.nodes[node].zone}:e;
+		});
 		const hostile=new Set(active.filter(e=>e.zone).map(e=>e.zone));
 		const corridor=new Set(active.filter(e=>!e.zone).map(e=>e.node));
 		// An enemy already inside a room invalidates its barrier, even if HOLD was assigned.
@@ -162,9 +164,9 @@ class AIStrategicPosition
 	}
 
 	// Removed enemies are relative to the original snapshot, not to the previous call.
-	evaluate({heldZones=this.heldZones,removedEnemyIds=[]}={})
+	evaluate({heldZones=this.heldZones,removedEnemyIds=[],enemyNodes={}}={})
 	{
-		const removed=new Set(removedEnemyIds),m=this.maps(heldZones,removed),geo=this.geometry,c=this.config;
+		const removed=new Set(removedEnemyIds),m=this.maps(heldZones,removed,enemyNodes),geo=this.geometry,c=this.config;
 		let sb=0,sd=0,ab=0,ad=0;
 		const eta=d=>Number.isFinite(d)?d/c.referenceMove:null;
 		const zones=this.scope.map(zoneId=>{
@@ -179,7 +181,7 @@ class AIStrategicPosition
 		let wizard=0,wizardCount=0,army=0,armyStrength=0;
 		for(let i=0;i<this.enemies.length;i++)
 		{
-			const e=this.enemies[i],p=removed.has(e.id)?this.baselineProximity[i]:this.proximity(m.offensive[e.node],c.offensiveDistanceTau);
+			const e=this.enemies[i],node=enemyNodes[e.id],p=removed.has(e.id)?this.baselineProximity[i]:this.proximity(m.offensive[Number.isInteger(node)&&geo.nodes[node]?node:e.node],c.offensiveDistanceTau);
 			if(e.wizard){wizard+=p;wizardCount++;}else{army+=p*e.strength;armyStrength+=e.strength;}
 		}
 		const offensiveWizard=wizardCount?wizard/wizardCount:0,offensiveArmy=armyStrength?army/armyStrength:0;

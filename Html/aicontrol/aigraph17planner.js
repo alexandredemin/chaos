@@ -313,7 +313,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		for(const g of all)
 		{
 			const state=this.goals.get(g.key);
-			if(this.isCommitted(state)||g.contested||g.type==='HOLD_ZONE'&&state?.type==='HOLD_ZONE'&&state.pinUntil>=this.turn)mandatory.push(g);
+			if(this.mandatoryGoal(g,state))mandatory.push(g);
 			else if((this.cooldowns.get(g.key)||0)<=this.turn)optional.push(g);
 		}
 		// A committed capture can outlive its enemies while the group is entering the room.
@@ -341,6 +341,18 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		}
 		return {mandatory:mandatory.filter(Boolean),optional:chosen.filter(g=>!mandatory.some(m=>m?.key===g.key))};
 	}
+
+	mandatoryGoal(g,state)
+	{
+		return this.isCommitted(state)||g.contested||g.type==='HOLD_ZONE'&&state?.type==='HOLD_ZONE'&&state.pinUntil>=this.turn;
+	}
+
+	// Allocation hooks preserve the previous planner's behavior.
+	automaticHoldRequired(g){return g.required;}
+	allowHoldReserve(g,u){return true;}
+	canReleaseTie(best,previous,ctx){return true;}
+	isSpecialOperation(g){return false;}
+	portfolioReleaseReason(s,plan){return 'portfolio replacement';}
 
 	liveGoal(state,graph,enemies)
 	{
@@ -473,7 +485,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 			const kept=[...base].filter(([,k])=>k===g.key).map(([u])=>u);let strength=this.force(kept),count=kept.length;
 			const candidates=[...pool].filter(u=>g.holdEligible.has(u)&&(!oldHoldOrigin(u)||this.inside(u,g.zoneId,ctx.graph)))
 				.sort((a,b)=>Number(this.inside(b,g.zoneId,ctx.graph))-Number(this.inside(a,g.zoneId,ctx.graph))||this.travelTurns(a,g,ctx.maps)-this.travelTurns(b,g,ctx.maps)||a.id-b.id);
-			for(const u of candidates){if(strength>=g.required||count>=g.capacity)break;base.set(u,g.key);pool.delete(u);strength+=this.strength(u);count++;}
+			for(const u of candidates){if(strength>=this.automaticHoldRequired(g)||count>=g.capacity)break;base.set(u,g.key);pool.delete(u);strength+=this.strength(u);count++;}
 		}
 		const groups=fresh.length?this.buildForces([...pool],ctx.graph):[],edges=groups.map(group=>fresh.map(g=>this.forceEdge(group,g,ctx)));
 		const selected=fresh.map(()=>[]),chosen=new Map(base),limit=this.config.maxAssignmentTrials;
@@ -532,7 +544,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		{
 			let strength=this.force(membersOf(g));
 			const options=free().filter(u=>g.holdEligible.has(u)).sort((a,b)=>Number(this.inside(b,g.zoneId,ctx.graph))-Number(this.inside(a,g.zoneId,ctx.graph))||this.travelTurns(a,g,ctx.maps)-this.travelTurns(b,g,ctx.maps)||a.id-b.id);
-			for(const u of options){if(strength>=g.required||membersOf(g).length>=g.capacity)break;addHold(g,u);strength+=this.strength(u);}
+			for(const u of options){if(strength>=this.automaticHoldRequired(g)||membersOf(g).length>=g.capacity)break;addHold(g,u);strength+=this.strength(u);}
 			if(strength<g.required&&!g.contested&&this.goals.get(g.key)?.type!=='HOLD_ZONE')return;
 		}
 		// Keep unneeded surplus in its existing HOLD, send released groups and eligible GUARD batches forward.
@@ -545,7 +557,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		for(const u of free())
 		{
 			if(!batch&&this.goals.get(this.assignments.get(u))?.type!=='HOLD_ZONE')continue;
-			const options=holds.filter(g=>g.holdEligible.has(u)&&membersOf(g).length<g.capacity).sort((a,b)=>
+			const options=holds.filter(g=>this.allowHoldReserve(g,u)&&g.holdEligible.has(u)&&membersOf(g).length<g.capacity).sort((a,b)=>
 				(b.value+1)/(1+this.travelTurns(u,b,ctx.maps)/this.config.travelTau)/(1+this.force(membersOf(b)))-
 				(a.value+1)/(1+this.travelTurns(u,a,ctx.maps)/this.config.travelTau)/(1+this.force(membersOf(a)))||a.key.localeCompare(b.key));
 			if(options.length)addHold(options[0],u);
@@ -564,7 +576,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		for(const g of locked.concat(fresh))
 		{
 			const op=ops.get(g.key),us=membersOf(g);
-			if(op.ready)
+			if(op.ready&&!this.isSpecialOperation(g))
 			{
 				removed.push(...(g.enemies||[]).map(e=>e.id));combat.push(...(g.enemies||[]));time=Math.max(time,op.eta);
 				if(g.type==='CAPTURE_ZONE')futureHeld.push(g.zoneId);
@@ -572,6 +584,12 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 			details.push({...g,required:op.required,strength:op.strength,status:op.locked?this.goals.get(g.key).phase:op.ready?'SCHEDULED':'PREPARING',op,
 				assigned:us.map(u=>this.assignmentItem(u,g,this.travelTurns(u,g,ctx.maps)))});
 		}
+		this.evaluateTrial({details,assignments,transitionHeld,futureHeld,removed,time,preparing,prepBonus,combat,ctx},accept);
+	}
+
+	evaluateTrial({details,assignments,transitionHeld,futureHeld,removed,time,preparing,prepBonus,combat,ctx},accept)
+	{
+		const holds=details.filter(g=>g.type==='HOLD_ZONE');
 		const now=this.position(transitionHeld),after=this.position(futureHeld,removed),loss=now.score-this.baseline.score,gain=after.score-now.score;
 		if(preparing&&loss<-1e-8)return;
 		const bonus=this.combatValue(combat),discount=1/(1+time/this.config.operationTimeTau);
@@ -613,7 +631,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 			}
 		};
 		visit(candidates.mandatory,0);
-		const redundantRelease=previous&&best&&Math.abs(best.score-previous.score)<1e-8&&best.tie[0]>previous.tie[0];
+		const redundantRelease=previous&&best&&Math.abs(best.score-previous.score)<1e-8&&best.tie[0]>previous.tie[0]&&this.canReleaseTie(best,previous,ctx);
 		const chosen=previous&&best&&!redundantRelease&&best.score<previous.score+this.config.positionReplacementMargin?previous:best;
 		return {chosen,plans,best,previous};
 	}
@@ -655,7 +673,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 
 	advance(graph,enemies,reserved,holdGoals,threats=null)
 	{
-		for(const s of [...this.goals.values()])if(this.isOffensive(s.type))
+		for(const s of [...this.goals.values()])if(this.isOffensive(s.type)&&!this.isSpecialOperation(s))
 		{
 			if(s.phase==='PREPARING')
 			{
@@ -710,7 +728,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 			g.status=g.phase=s.phase;g.readiness=s.readiness;g.taskForces=s.taskForces;g.plannedStrength=s.plannedStrength;g.routeEstimate=s.routeEstimate;
 			if(g.type==='HOLD_ZONE')g.contested=s.contested;
 		}
-		for(const [key,s] of old)if(!next.has(key))this.finishGoal(key,'RELEASED','portfolio replacement');
+		for(const [key,s] of old)if(!next.has(key))this.finishGoal(key,'RELEASED',this.portfolioReleaseReason(s,plan));
 		// Preserve a detached interceptor's membership in a frozen roster, not in a released goal.
 		for(const u of ctx.reserved){const k=this.assignments.get(u),s=next.get(k);if(s&&this.isCommitted(s)&&s.initialGroup.includes(u.id))assignments.set(u,k);}
 		this.goals=next;this.activeKeys=[...next.keys()];this.assignments=assignments;
@@ -782,7 +800,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.portfolios(this,plans,chosen,previous,new Set());
 		this.commit17(chosen,ctx);
 		this.lastDecision={turn:this.turn,goals:chosen.goals,candidates:all,score:chosen.score,allocationScore:chosen.score,
-			positionPortfolio:{...chosen.evaluation,trials:ctx.trials,portfolioCount:plans.length,truncated:ctx.truncated},
+			positionPortfolio:{...chosen.evaluation,trials:ctx.trials,portfolioCount:plans.length,truncated:ctx.truncated,...(ctx.guardForecastRejected?{guardForecastRejected:ctx.guardForecastRejected}:{})},
 			available:available.length,reserved:[...reserved],wizardDefense:this.wizardDefenseInfo,reason:chosen===previous&&chosen!==best?'position persistence':'best positional portfolio'};
 	}
 }

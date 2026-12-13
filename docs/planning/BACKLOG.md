@@ -48,8 +48,11 @@ AI-052 implementation: [AI_GRAPH17](../architecture/AI_GRAPH17.md), EXP-010, `ai
 ## AI-054 — S1.7.3a Tactical & Threat Corrections (реализовано; ручная проверка открыта)
 D016/CORE-D008, EXP-011. Balanced только actual Graph17 HOLD, не менять slot policy или zone-boundary preference. Shared anti-cycle history, persistent CONTESTED, smooth threat, timely garrison, CAPTURE/CLEANUP external reinforcement dedup. Проверить реальные обороны, delayed arrivals и traffic chains. Остальная AI-050 остаётся отложенной.
 
-## AI-055 — S1.7.3b Defensive Operations (согласованное направление, не реализовано)
-D017: REINFORCE_ZONE в operational cap, joint forecast loss/Sbase/S2, сравнение помощи с attack/capture, arrival deadlines, retain donor garrison, no double loss credit. После теста AI-056, до симулятора.
+## AI-055 — S1.7.3b Defensive Operations (реализовано; игровой тест открыт)
+D017: REINFORCE_ZONE в operational cap, joint forecast loss/Sbase/S2, сравнение помощи с attack/capture, arrival deadlines, retain donor garrison, no double loss credit. Реализовано после теста AI-056: вариант A actual control, D019, EXP-013, `ai_graph173b.test.js`. Проверить реальные решения по помощи/контратаке, hold churn и производительность; baseline `graph17` сохранена.
 
 ## AI-056 — S1.7.3a.1 Tactical Safety & Unified Wizard Defense (реализовано; ручная проверка открыта)
 D018/CORE-D009: regression отрицательного GAS + forced progress, positive GAS/WEB/FIRE/attack, JUMP history/actual callback; home GUARD minimum, PREALERT/INTERCEPT, исключение home из territorial portfolio, guard reservation/control/diagnostics. WEB utility и возможный положительный WEB reset exploit исследовать позднее; user explicitly kept reset. Проверить реальные бои с wave attack Legacy, guard arrivals и F9. Не реализует AI-055.
+
+## AI-057 — AI Benchmark (согласовано, отдельный будущий патч)
+Одинаковые spell decks и fixed summon sequence для всех сравниваемых AI, сохранение sequence/cursor/seed, обычные mana/upkeep/placement, advance cursor only on successful cast. Pentagram и экономика одинаково доступны; не вызывать случайно разные армии. Парные игры на одном начальном состоянии со swap planners. Позже fixed army/scripted reinforcements и simulator seed streams. Не менять Standard mode; не входит в AI-055.

@@ -1,18 +1,21 @@
-# Текущий срез — S1.7.3a.1
+# Текущий срез — S1.7.3b
 
-База патча: `chaos(20261211-215040).zip`, HEAD `682eb16` (S1.7.3a). По ручным наблюдениям S1.6 захватывал зоны без продолжения, общая assembly вызывала обратное движение передовых групп. D014/D015.
+База патча: `chaos(20261213-202915).zip`, HEAD `b3e59b0` (S1.7.3a.1). По ручным наблюдениям S1.6 захватывал зоны без продолжения, общая assembly вызывала обратное движение передовых групп. D014/D015.
 
 ## Сейчас
 
-Три planner IDs: `legacy`, `graph` (S1.6, прежний allocator/assembly), `graph17` (S1.7). Выбор в F9/F8, отдельный save version3. S1.7.1 evaluator + S1.7.2 portfolio transition/future, combat bonuses, one TF per source HOLD, local GUARD groups, coordinated ETA contact, CAPTURE закрепление с reserved slot, CLEANUP, CONTESTED, release loss; no common rally. Default 2+2. См. [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_POSITION](../architecture/AI_POSITION.md), EXP-010. Автоматические тесты Node и mock UI, не полноценная Phaser игра.
+Четыре planner IDs: `legacy`, `graph` (S1.6, прежний allocator/assembly), `graph17` (S1.7.3a.1, save version3), `graph173b` (S1.7.3b, save version4). Выбор в F9/F8, предыдущая стратегия сохранена. S1.7.1 evaluator + S1.7.2 portfolio transition/future, combat bonuses, one TF per source HOLD, local GUARD groups, coordinated ETA contact, CAPTURE закрепление с reserved slot, CLEANUP, CONTESTED, release loss; no common rally. Default 2+2. См. [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_POSITION](../architecture/AI_POSITION.md), EXP-010. Автоматические тесты Node и mock UI, не полноценная Phaser игра.
 
 S1.7.3a (AI-054, D016, CORE-D008): Graph17 HOLD balanced без изменения HOLD logic, shared Beam/Macro move history, persistent CONTESTED, ETA-discounted zone threats и timely garrison. 12 Node suites; новая manual Phaser проверка ещё нужна. [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_CORE](../architecture/AI_CORE.md), EXP-011.
 
 S1.7.3a.1 (AI-056, D018, CORE-D009, EXP-012): tactical safety (GAS/forced progress/ability history/JUMP; WEB reset сохранён), Unified Wizard Defense NORMAL/PREALERT/INTERCEPT, домашняя зона без HOLD slot, динамический GUARD минимум и reliable position control, F9/trace. 13 Node suites; ручная Phaser игра не запускалась.
 
+S1.7.3b (AI-055, D017/D019, EXP-013): actual vs projected territory control, forecast enemy arrivals/losses, REINFORCE_ZONE, shared four-state portfolio, conscious defense vs counterattack, no automatic extra contested aid, stable ties, GUARD one-turn lookahead, diagnostics and independent save. 14 Node suites; ручная Phaser игра не запускалась.
+
 ## Далее
 
-- AI-055: после ручного теста 3a.1 — S1.7.3b REINFORCE_ZONE, прогноз потерь и сравнение defense/offense в портфеле (D017); пока не реализовано.
+- AI-055: ручной тест `graph173b` vs `graph17` и Legacy, сравнить удержание/контратаки и фактическую своевременность помощи. Не менять прежний planner автоматически.
+- AI-057: отдельный AI Benchmark (equal decks, fixed summon sequence, Pentagram timing/economy, paired starts; позже fixed army/scripted reinforcements).
 
 - AI-052: ручная проверка `graph17` на реальных картах: CAPTURE→HOLD, совместная атака, потери S1/прибыль S2, удержание рубежей, новые резервы, throughput и `truncated`. Нужны trace новых игровых эпизодов. Калибровка coefficient/ETA только по результатам. Скорость/компактность TF отложены.
 - AI-053: headless cell simulator и tournament после S1.7. Общие WIZARDLESS/CLEANUP (AI-047) до массовых benchmark.

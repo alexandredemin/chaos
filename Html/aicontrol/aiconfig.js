@@ -89,3 +89,10 @@ const AI_GRAPH_S17_CONFIG=Object.freeze({
 	holdThreatHalfLife:4,holdThreatHorizon:12,contestedReturnETA:2,holdArrivalSlack:1,
 	minGuardStrength:3,wizardPrealertETA:5,wizardInterceptETA:3,wizardAlertSlack:1
 });
+
+// S1.7.3b: fixed forecast horizon, no implicit reinforcement of threatened HOLDs.
+const AI_GRAPH_S173B_CONFIG=Object.freeze({
+	...AI_GRAPH_S17_CONFIG,
+	defenseForecastHorizon:4,
+	holdReinforcementMaxETA:4
+});

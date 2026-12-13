@@ -58,7 +58,7 @@ class AIStrategyView
 			garrisons.set(g.zoneId,(garrisons.get(g.zoneId)||0)+planner.strength(u));
 		}
 		const heldZones=planner.activeKeys.map(key=>planner.goals.get(key)).filter(g=>g?.type==='HOLD_ZONE'&&!g.finished&&
-			Number.isFinite(g.requiredStrength)&&g.requiredStrength>0&&(garrisons.get(g.zoneId)||0)>=g.requiredStrength).map(g=>g.zoneId);
+			Number.isFinite(g.requiredStrength)&&g.requiredStrength>0&&(garrisons.get(g.zoneId)||0)>=(planner.controlMinimum?.(g,graph)??g.requiredStrength)).map(g=>g.zoneId);
 		const enemies=units.filter(u=>u&&!u.died&&u.player!==player&&
 			(!(planner.ai.isInvisibleUnit?.(u)??u.features?.invisible)||planner.ai.detectedInvisibleUnits?.has(u)))
 			.map(u=>({id:u.id,x:u.mapX,y:u.mapY,wizard:u===u.player?.wizard,strength:u===u.player?.wizard?0:planner.strength(u)}));
@@ -130,7 +130,13 @@ class AIStrategyView
             if(d?.reserveDiagnostics)lines.push('Reserve: '+d.reserveDiagnostics.assignments.length+' assignments | Unassigned strength '+this.number(d.reserveDiagnostics.guardStrength));
 			const p=this.positionEvaluation(graph),n=this.number.bind(this);
 			if(graph.wizardDefenseInfo){const w=graph.wizardDefenseInfo;lines.push('Wizard defense: '+w.mode+' | home Z'+w.homeZone+' | required '+n(w.requiredStrength)+' | GUARD '+n(w.guardPresentStrength)+' + '+n(w.guardIncomingStrength)+' incoming | INTERCEPT '+n(w.interceptStrength));}
-			if(d?.positionPortfolio)lines.push('Portfolio: '+n(d.positionPortfolio.current)+' → '+n(d.positionPortfolio.transition)+' → '+n(d.positionPortfolio.future)+' | ETA '+n(d.positionPortfolio.eta));
+			if(d?.positionPortfolio)lines.push('Portfolio: '+n(d.positionPortfolio.current)+' → '+n(d.positionPortfolio.transition)+(d.positionPortfolio.base!=null?' → base '+n(d.positionPortfolio.base):'')+' → '+n(d.positionPortfolio.future)+' | ETA '+n(d.positionPortfolio.eta));
+			if(d?.positionPortfolio?.defenseForecast)
+			{
+				const f=d.positionPortfolio;lines.push('Projected losses without operations: '+(f.baseLosses.join(', ')||'none')+' | with operations: '+(f.futureLosses.join(', ')||'none'));
+				for(const r of f.reinforcements)lines.push('  REINFORCE Z'+r.zoneId+' | '+(r.saved?'saved':'not fully saved')+' | deficit '+n(r.baseDeficit)+' → '+n(r.futureDeficit)+' | value '+n(r.value)+' | ETA '+n(r.eta));
+				if(f.guardForecastRejected)lines.push('  GUARD lookahead rejected '+f.guardForecastRejected+' trials');
+			}
 			if(p)lines.push((graph.positionBased?'Position (actual) ':'Position (diagnostic) ')+n(p.score)+' / 100 | '+(graph.positionBased?'Reliable control: ':'Reliable HOLD: ')+(p.heldZones.join(', ')||'none'),
 				'  Security '+n(100*p.components.safeTerritory)+'% ('+p.territory.safeCount+'/'+p.zoneCount+' protected) | Access '+n(100*p.components.accessibleTerritory)+'% ('+p.territory.accessibleCount+'/'+p.zoneCount+' reachable)',
 				'  Offense '+n(100*p.components.offensivePosition)+'% | Wizard security '+n(100*p.components.wizardSecurity)+'% | Known enemies '+p.knownEnemyCount);
@@ -213,7 +219,7 @@ class AIStrategyOverlay
 		for(const g of goals)
 		{
 			const live=AIStrategyView.report(graph,g),assembling=g.assembly&&['ASSEMBLING','WAIT_REINFORCEMENTS'].includes(g.status);
-			const color=g.type==='HOLD_ZONE'?0x64d89c:g.type==='CAPTURE_ZONE'?0xffc04a:0xff7070;
+			const color=g.type==='HOLD_ZONE'?0x64d89c:g.type==='CAPTURE_ZONE'?0xffc04a:g.type==='REINFORCE_ZONE'?0x74b9ff:0xff7070;
 			if(assembling)
 			{
 				gfx.fillStyle(0x39b9ad,.20);
@@ -225,7 +231,7 @@ class AIStrategyOverlay
 			const a=anchor(g.x,g.y);gfx.lineStyle(2,color,.95);gfx.strokeCircle(a.x,a.y,Math.max(5,W*.38));
 			const executing=['ASSAULT','EXECUTING'].includes(g.status),ratio=executing?live.supplyRatio:Math.min(1,live.supplyRatio);
 			const phase={PREPARING:'PREP',ASSEMBLING:'ASM',WAIT_REINFORCEMENTS:'WAIT',ASSAULT:'ATK',EXECUTING:'SUP'}[g.status]||g.status;
-			const name=(g.type==='HOLD_ZONE'?'H':g.type==='CAPTURE_ZONE'?'C':g.type==='CLEANUP_ZONE'?'X':'A')+' Z'+(g.zoneId??'?')+' '+phase+' '+Math.round(ratio*100)+'%';
+			const name=(g.type==='HOLD_ZONE'?'H':g.type==='CAPTURE_ZONE'?'C':g.type==='CLEANUP_ZONE'?'X':g.type==='REINFORCE_ZONE'?'R':'A')+' Z'+(g.zoneId??'?')+' '+phase+' '+Math.round(ratio*100)+'%';
 			label(g.x,g.y,name,'#ffffff',20004);
 			for(const u of live.members){const b=anchor(u.mapX,u.mapY);gfx.lineStyle(1,color,live.detached.includes(u)?.25:.65);gfx.lineBetween(b.x,b.y,a.x,a.y);}
 		}
@@ -375,7 +381,7 @@ const AIStrategyMonitor={
 			{
 				const r=document.createElement('div');r.style.cssText='display:flex;align-items:center;gap:6px;margin:5px 0';this.roster.appendChild(r);
 				const name=this.button(p.name,()=>this.select(p),r);name.style.flex='1';
-				const planner=this.selectBox(AIStrategicPlannerRegistry.list().map(id=>[id,id==='graph'?'Graph S1.6':id==='graph17'?'Graph S1.7':id==='legacy'?'Legacy':id]),id=>this.changePlanner(p,id),r);
+				const planner=this.selectBox(AIStrategicPlannerRegistry.list().map(id=>[id,id==='graph'?'Graph S1.6':id==='graph17'?'Graph S1.7.3a.1':id==='graph173b'?'Graph S1.7.3b':id==='legacy'?'Legacy':id]),id=>this.changePlanner(p,id),r);
 				const eye=this.button('Show',()=>this.renderer.player===p?this.setMode('off'):this.select(p),r);this.rows.set(p,{name,planner,eye});
 			}
 		}

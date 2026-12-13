@@ -29,7 +29,7 @@ const context=vm.createContext({console,document,players,units,map,PlayerControl
 	setTimeout:()=>{},localStorage:{getItem(){return '{"testSave":true}';}},saveGame(){saveCalls++;},
 	AICombatValue:{unitValue:u=>u.strength},AIAssemblyPlanner:class {constructor(){} }});
 function load(file){vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),context,{filename:file});}
-for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiheap.js','aicontrol/aitopologygraph.js','aicontrol/aistrategicposition.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aigraph17planner.js','aicontrol/aitracerecorder.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js','aicontrol/aicontrol.js','aicontrol/aimessages.js'])load(f);
+for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiheap.js','aicontrol/aitopologygraph.js','aicontrol/aistrategicposition.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aigraph17planner.js','aicontrol/aigraph173bplanner.js','aicontrol/aitracerecorder.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js','aicontrol/aicontrol.js','aicontrol/aimessages.js'])load(f);
 const get=s=>vm.runInContext(s,context),Monitor=get('AIStrategyMonitor'),AITest=get('AITest'),Order=get('AIOrder'),Events=get('ScenarioEvents'),Registry=get('AIStrategicPlannerRegistry'),Trace=get('AITraceRecorder'),AIControl=get('AIControl');
 Registry.register('legacy',ai=>({ai,plan(){throw Error('monitor must never run plan');}}));
 function makePlayer(name,control,planner='legacy',independent=false)
@@ -92,6 +92,20 @@ assert(Monitor.renderer.objects.some(o=>o.text?.startsWith('ASSEMBLY 6/5')));
 	assert.match(get('AIStrategyView').summary(p2),/Portfolio: 40 → 35 → 55/);
 	assert.match(AITest.formatGraphDecision(newPlanner),/trials 27 portfolios 4/);
 	assert.equal(get('AIStrategyView').graphDiagnostics(newPlanner).positionPortfolio.transition,35);
+	p2.aiControl.strategicPlanner=old;p2.aiControl.id='legacy';Monitor.refresh(true);
+}
+// S1.7.3b is independently selectable; switching back clears incompatible orders.
+{
+	const old=p2.aiControl.strategicPlanner;
+	const registry=get('AIStrategicPlannerRegistry');assert(registry.has('graph')&&registry.has('graph17')&&registry.has('graph173b'));
+	Monitor.changePlanner(p2,'graph173b');const planner=p2.aiControl.strategicPlanner;
+	assert.equal(planner.constructor.name,'Graph173bStrategicPlanner');assert.equal(planner.exportState().version,4);
+	planner.lastDecision={turn:2,goals:[],candidates:[],score:8,positionPortfolio:{current:40,transition:35,base:25,future:55,eta:4,defenseForecast:[],baseLosses:[3],futureLosses:[],reinforcements:[{zoneId:3,saved:true,baseDeficit:10,futureDeficit:0,value:12,eta:2}],guardForecastRejected:2}};
+	assert.match(get('AIStrategyView').summary(p2),/35 → base 25 → 55/);
+	assert.match(get('AIStrategyView').summary(p2),/REINFORCE Z3/);
+	assert.match(get('AIStrategyView').summary(p2),/GUARD lookahead rejected 2/);
+	Monitor.changePlanner(p2,'graph17');assert.equal(p2.aiControl.strategicPlanner.constructor.name,'Graph17StrategicPlanner');
+	assert.equal(p2.aiControl.strategicPlanner.exportState().version,3);
 	p2.aiControl.strategicPlanner=old;p2.aiControl.id='legacy';Monitor.refresh(true);
 }
 const first=Monitor.renderer.objects.slice();Monitor.refresh();assert.equal(Monitor.renderer.objects[0],first[0]);
