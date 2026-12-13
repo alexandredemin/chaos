@@ -695,7 +695,6 @@ class Unit extends BaseUnit
         if(abilityDef == null || abilityDef.ability == null) return false;
 
         if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','ability_started',()=>({unitId:this.id,ability:abilityType,pos:[this.mapX,this.mapY]}));
-        this._aiAbilityStartAP = this.features.abilityPoints;
         this.processedAbility = abilityDef.ability;
         this.processedAbility.start(this);
         this.processedAbility.next();
@@ -708,9 +707,6 @@ class Unit extends BaseUnit
         if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','ability_ended',()=>({unitId:this.id,ability:this.processedAbility?.constructor?.name,pos:[this.mapX,this.mapY],ap:this.features.abilityPoints}));
         this.processedAbility = null;
         // Canceled or unavailable abilities do not clear movement history.
-        if(this.player.control!==PlayerControl.human&&this.features.abilityPoints<this._aiAbilityStartAP)
-            this.player.aiControl?.resetMoveHistory?.(this);
-        this._aiAbilityStartAP=null;
         if(this.player.control === PlayerControl.human)
         {
             setInteractionScenario(userInteractionScenario.movement);

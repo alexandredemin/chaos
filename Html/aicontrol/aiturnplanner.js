@@ -150,6 +150,28 @@ class AIPlannerMatrixAdapter
 	}
 }
 
+// Action utility is independent of movement progress and danger. WEB remains a useful action.
+class AIActionSafety
+{
+	static admissible(a)
+	{
+		return ['move','traffic_request'].includes(a.type)||Number.isFinite(a.score)&&(a.type==='jump'&&!a.terminal?a.score>=0:a.score>AI_MATRIX_EPS);
+	}
+
+	static jumpAllowed(ai,unit,to)
+	{
+		if(!to||!Number.isInteger(to[0])||!Number.isInteger(to[1]))return false;
+		const [x,y]=to,ability=new AIPlannerMatrixAdapter({ai,unit}).getAbility('jump');
+		if(!ability||x<0||y<0||x>=map.width||y>=map.height||unit.features.abilityPoints<=0||
+			(x-unit.mapX)**2+(y-unit.mapY)**2>ability.config.range**2||AICellPolicy.assess(unit,x,y).blocked||
+			!checkLineOfSight(unit.mapX,unit.mapY,x,y,null,null,u=>u===unit))return false;
+		const wall=wallsLayer.getTileAt(x,y);if(wall?.properties?.collides===true)return false;
+		const target=getUnitAtMap(x,y);
+		return target?target.player!==unit.player&&ai.isUnitKnown(target)&&AICombatValue.expectedDamageValue(target,ability.config.damage)>AICombatValue.unitValue(unit)+AI_MATRIX_EPS:
+			!ai.moveHistory(unit).has(to.join(','));
+	}
+}
+
 class AITurnActionProvider
 {
 	constructor(planner){this.planner=planner;}
@@ -248,7 +270,7 @@ class AIGasActionProvider extends AITurnActionProvider
 	{
 		if(ctx.adapter.getAbility('gas')==null||state.ap<=0)return[];
 		const score=ctx.adapter.gasSetupWeight([state.x,state.y]);
-		return Math.abs(score)>AI_MATRIX_EPS?[{type:'gas',score,costAP:1,label:'GAS'}]:[];
+		return score>AI_MATRIX_EPS?[{type:'gas',score,costAP:1,label:'GAS'}]:[];
 	}
 
 	getMoveCandidates(state,ctx)
@@ -291,6 +313,7 @@ class AIJumpActionProvider extends AITurnActionProvider
 			if(AICellPolicy.assess(this.planner.unit,x,y).blocked)continue;
 			if(!checkLineOfSight(state.x,state.y,x,y,null,null,u=>u===this.planner.unit?true:false))continue;
 			let occupant=getUnitAtMap(x,y);if(occupant===this.planner.unit)occupant=null;if(occupant&&occupant.player===this.planner.unit.player)continue;
+			if(!occupant&&state.visited?.has(x+','+y))continue;
 			out.push({x,y,occupant});
 		}
 		return out;
@@ -327,7 +350,7 @@ class AIJumpActionProvider extends AITurnActionProvider
 
 	jumpCandidates(state,ctx)
 	{
-		const metrics=this.landingCells(state,ctx).map(c=>this.metrics(state,ctx,c)).filter(Boolean),raw=[];
+		const metrics=this.landingCells(state,ctx).map(c=>this.metrics(state,ctx,c)).filter(m=>m&&(!m.terminal||m.actionUtility>AI_MATRIX_EPS)),raw=[];
 		const add=(m,source)=>{if(m)raw.push({...m,source});};
 		for(const [key,label] of [['goalScore','GOAL'],['attackScoreOnly','ATTACK'],['defenseScore','DEFENSE'],['balancedScore','BALANCED'],['aggressiveScore','AGGRESSIVE'],['cautiousScore','CAUTIOUS'],['criticalScore','CRITICAL'],['fireWeight','FIRE'],['gasWeight','GAS']])add(this.informativeBest(metrics,key),label);
 		const by=new Map();
@@ -478,6 +501,7 @@ class AITurnPlanner
 		const out=[];
 		for(const a of actions)
 		{
+			if(!AIActionSafety.admissible(a))continue;
 			const n={...state,used:new Set(state.used),visited:new Set(state.visited||[state.x+','+state.y]),actions:state.actions.concat([a]),lastAction:a.type};
 			if(a.type==='move')
 			{
@@ -491,7 +515,11 @@ class AITurnPlanner
 			else if(a.type==='traffic_request')n.terminal=true;
 			else{if((a.costAP||0)>n.ap)continue;n.ap-=a.costAP||0;n.actionScore+=a.score||0;if(a.to){n.x=a.to[0];n.y=a.to[1];}if(a.mark)n.used.add(a.mark);if(a.terminal)n.terminal=true;}
 			// Combat actions reset history; a traffic request is not a combat action.
-			if(a.type!=='move'&&a.type!=='traffic_request')n.visited=new Set([n.x+','+n.y]);
+			if(a.type==='jump'&&!a.terminal)
+			{
+				const key=n.x+','+n.y;if(n.visited.has(key)){this.moveCycleRejected++;continue;}n.visited.add(key);
+			}
+			else if(['attack','fire','gas','web','jump'].includes(a.type))n.visited=new Set([n.x+','+n.y]);
 			out.push(n);
 		}
 		return out;
@@ -529,6 +557,7 @@ class AITurnPlanner
 		if(state==null||!state.actions||state.actions.length===0)return false;
 		// Last-resort request must be executable even if its endpoint does not
 		// itself make progress: it asks an ally to free the next cell.
+		if(!state.actions.every(a=>AIActionSafety.admissible(a)))return false;
 		if(state.actions[0].type==='traffic_request')return true;
 		if(state.actionScore>AI_MATRIX_EPS)return true;
 		return this.goalProgressAt(state.x,state.y)>AI_MATRIX_EPS;

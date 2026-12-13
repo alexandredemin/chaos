@@ -31,7 +31,7 @@ vm.runInContext('Math.random=()=>.99',context);u.atackTo(5,2,true);assert.equal(
 assert(ai.findMacroMovePath(u,[2,2]));assert(plan([2,2]).actions.some(a=>a.type==='move'&&a.to[0]===2));
 // Ability canceled vs spent AP, and new turn reset.
 step(3,2);u._aiAbilityStartAP=1;u.features.abilityPoints=1;u.endAbility();assert.equal(ai.findMacroMovePath(u,[4,2]),null);
-u._aiAbilityStartAP=1;u.features.abilityPoints=0;u.endAbility();assert(ai.findMacroMovePath(u,[4,2]));
+u._aiAbilityStartAP=1;u.features.abilityPoints=0;u.endAbility();assert.equal(ai.findMacroMovePath(u,[4,2]),null);
 step(4,2);ai.resetMoveHistory(u);assert(ai.findMacroMovePath(u,[3,2]));
 // Profile applies only to actual Graph17 HOLD; waiting offensive TF and old planners unchanged.
 const hold=type=>Order.create('hold',null,[4,2],{state:{graph17:true,graphGoalType:type,graphGoalKey:'zone:1',areaMode:'graphZone',zoneId:1,radius:5}});

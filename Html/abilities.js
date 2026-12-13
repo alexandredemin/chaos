@@ -318,6 +318,7 @@ class FireAbility extends UnitAbility
     atack()
     {
         this.unit.features.abilityPoints--;
+        if(this.target&&!this.target.died&&this.target.player!==this.unit.player&&this.unit.player.control!==PlayerControl.human)this.unit.player.aiControl?.resetMoveHistory?.(this.unit);
         if(this.target != null)
         {
             if(this.target.player.control === PlayerControl.computer && this.unit.player !== this.target.player && this.target.player.aiControl)
@@ -498,6 +499,9 @@ class GasAbility  extends UnitAbility
     {
         switch (this.step) {
             case 0:
+                if(this.unit.player.control!==PlayerControl.human&&this.unit.player.aiControl&&
+                    !(new AIPlannerMatrixAdapter({ai:this.unit.player.aiControl,unit:this.unit}).gasSetupWeight([this.unit.mapX,this.unit.mapY])>AI_MATRIX_EPS))
+                {this.stop(this.unit);return false;}
                 this.unit.features.abilityPoints--;
                 this.step++;
                 if(gameSettings.showEnemyMoves == true || this.unit.player.control === PlayerControl.human)
@@ -521,6 +525,10 @@ class GasAbility  extends UnitAbility
                     {
                         if(this.canAtack(this.unit,this.targets[i])===false)this.targets.splice(i,1);
                     }
+                    // Reset only for an intrinsically useful gas attack, even if every hit misses.
+                    if(this.unit.player.control!==PlayerControl.human&&this.unit.player.aiControl&&
+                        new AIPlannerMatrixAdapter({ai:this.unit.player.aiControl,unit:this.unit}).gasSetupWeight([this.unit.mapX,this.unit.mapY])>AI_MATRIX_EPS)
+                        this.unit.player.aiControl.resetMoveHistory(this.unit);
                 }
                 if(this.targets.length > 0)
                 {
@@ -568,6 +576,7 @@ class WebAbility extends UnitAbility
         web.setPositionFromMap(this.unit.mapX, this.unit.mapY);
         web.start();
         entities.push(web);
+        if(this.unit.player.control!==PlayerControl.human)this.unit.player.aiControl?.resetMoveHistory?.(this.unit);
         if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','web_created',()=>({unitId:this.unit.id,pos:[web.mapX,web.mapY]}));
         this.stop(this.unit);
         return true;
@@ -627,6 +636,9 @@ class JumpAbility extends UnitAbility
     {
         if(canStep)
         {
+            if(this.unit.player.control!==PlayerControl.human&&this.unit.player.aiControl&&
+                !AIActionSafety.jumpAllowed(this.unit.player.aiControl,this.unit,[this.placeX,this.placeY]))
+            {this.stop(this.unit);return;}
             if(gameSettings.showEnemyMoves == true || this.unit.player.control === PlayerControl.human)
             {
                 pointerBlocked = true;
@@ -650,6 +662,7 @@ class JumpAbility extends UnitAbility
     {
         if(this.target != null)
         {
+            if(!this.target.died&&this.target.player!==this.unit.player&&this.unit.player.control!==PlayerControl.human)this.unit.player.aiControl?.resetMoveHistory?.(this.unit);
             let damaged = false;
             let killed = false;
             if(Math.random() <= this.unit.config.abilities.jump.config.damage/(this.unit.config.abilities.jump.config.damage + this.target.getCurrentFeatures().defense))
@@ -687,6 +700,7 @@ class JumpAbility extends UnitAbility
         this.target = getUnitAtMap(this.placeX, this.placeY);
         const fromX = this.unit.mapX, fromY = this.unit.mapY;
         this.unit.setPositionFromMap(this.placeX,this.placeY);
+        if(this.unit.player.control!==PlayerControl.human)this.unit.player.aiControl?.recordPhysicalMove?.(this.unit,fromX,fromY,this.placeX,this.placeY);
         if(typeof ScenarioEvents !== 'undefined') ScenarioEvents.emitUnitPositionChange(this.unit,fromX,fromY,this.placeX,this.placeY,'jump');
         this.unit.updateVisability();
         this.unit.beforeEntityStepIn(this.placeX, this.placeY);

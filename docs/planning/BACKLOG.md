@@ -49,4 +49,7 @@ AI-052 implementation: [AI_GRAPH17](../architecture/AI_GRAPH17.md), EXP-010, `ai
 D016/CORE-D008, EXP-011. Balanced только actual Graph17 HOLD, не менять slot policy или zone-boundary preference. Shared anti-cycle history, persistent CONTESTED, smooth threat, timely garrison, CAPTURE/CLEANUP external reinforcement dedup. Проверить реальные обороны, delayed arrivals и traffic chains. Остальная AI-050 остаётся отложенной.
 
 ## AI-055 — S1.7.3b Defensive Operations (согласованное направление, не реализовано)
-D017: REINFORCE_ZONE в operational cap, joint forecast loss/Sbase/S2, сравнение помощи с attack/capture, arrival deadlines, retain donor garrison, no double loss credit. После теста AI-054, до симулятора.
+D017: REINFORCE_ZONE в operational cap, joint forecast loss/Sbase/S2, сравнение помощи с attack/capture, arrival deadlines, retain donor garrison, no double loss credit. После теста AI-056, до симулятора.
+
+## AI-056 — S1.7.3a.1 Tactical Safety & Unified Wizard Defense (реализовано; ручная проверка открыта)
+D018/CORE-D009: regression отрицательного GAS + forced progress, positive GAS/WEB/FIRE/attack, JUMP history/actual callback; home GUARD minimum, PREALERT/INTERCEPT, исключение home из territorial portfolio, guard reservation/control/diagnostics. WEB utility и возможный положительный WEB reset exploit исследовать позднее; user explicitly kept reset. Проверить реальные бои с wave attack Legacy, guard arrivals и F9. Не реализует AI-055.

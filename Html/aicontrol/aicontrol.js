@@ -807,7 +807,7 @@ class AIControl
                 return;
 
             case 'fire':
-                if(action.target == null || action.target.died)
+                if(action.target == null || action.target.died || action.target.player===unit.player || !this.isUnitKnown(action.target))
                 {
                     retry();
                     return;
@@ -817,8 +817,12 @@ class AIControl
                 return;
 
             case 'gas':
+            {
+                const score=new AIPlannerMatrixAdapter({ai:this,unit}).gasSetupWeight([unit.mapX,unit.mapY]);
+                if(!(score>AI_MATRIX_EPS)){fail();return;}
                 if(!unit.startAbility('gas')) fail();
                 return;
+            }
 
             case 'web':
                 if(!unit.startAbility('web')) fail();
@@ -826,9 +830,12 @@ class AIControl
                 return;
 
             case 'jump':
+            {
+                if(!AIActionSafety.jumpAllowed(this,unit,action.to)){fail();return;}
                 unit.aiControl.action = {typeName:'jump',params:{position:{x:action.to[0],y:action.to[1]}}};
                 if(!unit.startAbility('jump')){unit.aiControl.action=null;fail();}
                 return;
+            }
         }
 
         fail();

@@ -211,3 +211,55 @@ console.log('AI_GRAPH17_CAPTURE_VS_CLEANUP_PASS');
 	def.died=true;intruder.died=true;
 }
 console.log('AI_GRAPH17_THREAT_CORRECTIONS_PASS: smooth ETA threat, local/wizard weighting, route dedup, garrison timing, contested roundtrip');
+
+
+// S1.7.3a.1: home defense is a protected pool, not a territorial portfolio goal.
+{
+	for(const u of all)u.died=true;
+	ourWizard.died=false;ourWizard.mapX=2;ourWizard.mapY=2;
+	const a=unit(friend,3,3,5),b=unit(friend,4,3,4),c=unit(friend,5,3,4),reserve=unit(friend,25,5,12);
+	const foe=unit(enemy,29,6,24,false,4),q=makePlanner({positionReplacementMargin:0});
+	rememberHold(q,1,[a,b,c],3);q.plan();
+	let d=q.wizardDefenseInfo;
+	assert.equal(d.mode,'PREALERT');assert(d.requiredStrength>10&&d.requiredStrength<13);
+	assert.equal(d.guardPresentStrength,13);assert.equal(d.guardIncomingStrength,0);assert(d.controlled);
+	assert(!q.goals.has('zone:1'));assert(!q.lastDecision.candidates.some(g=>g.zoneId===1&&g.type==='HOLD_ZONE'));
+	assert(q.baseline.heldZones.includes(1));assert(q.lastDecision.positionPortfolio.transitionHeld.includes(1));
+	assert([a,b,c].every(u=>AIOrder.is(ai.getOrder(u),'guard')&&!q.assignments.has(u)&&q.defenseReserved.has(u)));
+	assert(!q.defenseReserved.has(reserve),'only the mandatory guard pool is unavailable');
+	assert.equal(ai.threats.length,0);
+	// The one-turn hysteresis applies to PREALERT release, including a save/load.
+	foe.mapX=33;q.plan();assert.equal(q.wizardDefenseInfo.mode,'PREALERT');
+	const restored=makePlanner();assert(restored.restoreState(plain(q.exportState())));restored.plan();assert.equal(restored.wizardDefenseInfo.mode,'PREALERT');
+	foe.mapX=37;ai.distantThreats=[foe];restored.plan();assert.equal(restored.wizardDefenseInfo.mode,'NORMAL');assert.equal(ai.threats.length,0,'old ranged attack report does not pin a remote enemy');
+	// Enemy enters the home room. INTERCEPT and GUARD use disjoint units.
+	foe.mapX=9;foe.mapY=6;foe.testStrength=8;restored.plan();d=restored.wizardDefenseInfo;
+	assert.equal(d.mode,'INTERCEPT');assert(d.interceptStrength>=8);assert(d.guardPresentStrength+d.guardIncomingStrength>=3);
+	assert(!d.guardIds.some(id=>d.interceptIds.includes(id)));assert(!d.controlled);assert(!restored.baseline.heldZones.includes(1));
+	assert(restored.lastDecision.candidates.every(g=>g.zoneId!==1||g.type==='ATTACK_WIZARD'));
+	// FIRE can threaten without walking all the way to the wizard.
+	foe.mapX=20;foe.mapY=6;foe.config.abilities={fire:{type:'fire',config:{range:20,damage:3}}};foe.config.features.abilityPoints=1;
+	context.checkLineOfSight=()=>true;
+	const th=restored.holdThreats(graph,restored.visibleZones(graph),restored.observed(graph,restored.visibleZones(graph)),[foe]);
+	assert.equal(th.attackETA(foe,ourWizard),1);restored.plan();assert.equal(restored.wizardDefenseInfo.mode,'INTERCEPT');
+	// The wizard moves into a different held room: the old room is no longer special.
+	foe.died=true;ourWizard.mapX=25;ourWizard.mapY=6;rememberHold(restored,2,[reserve]);restored.plan();
+	assert.equal(restored.wizardDefenseInfo.homeZone,2);assert(!restored.goals.has('zone:2'));assert(AIOrder.is(ai.getOrder(reserve),'guard'));
+	const waiting={key:'wizard:1',type:'ATTACK_WIZARD',phase:'SCHEDULED',zoneId:4,taskForces:[{memberIds:[reserve.id],zoneId:2,launched:false}]};
+	restored.writeOrder(reserve,waiting,graph,[]);assert(AIOrder.is(ai.getOrder(reserve),'guard'));assert.equal(ai.getOrder(reserve).state.graphGoalKey,waiting.key);
+	// Corridor: no fictitious control of the nearest room and no home HOLD ban.
+	ourWizard.mapX=16;ourWizard.mapY=6;restored.plan();assert.equal(restored.wizardDefenseInfo.homeZone,0);assert(!restored.wizardDefenseInfo.controlled);
+	delete context.checkLineOfSight;
+}
+// Incoming but late home defenders cannot manufacture a reliable future barrier.
+{
+	for(const u of all)u.died=true;
+	ourWizard.died=false;ourWizard.mapX=2;ourWizard.mapY=2;
+	const remote=unit(friend,45,5,16,false,1),foe=unit(enemy,29,6,24,false,4),q=makePlanner();
+	q.plan();const d=q.wizardDefenseInfo;
+	assert.equal(d.mode,'PREALERT');assert.equal(d.guardPresentStrength,0);assert.equal(d.guardIncomingStrength,16);
+	assert(!d.controlled&&!d.futureControlled);assert(!q.baseline.heldZones.includes(1));assert(q.defenseReserved.has(remote));
+	assert(!q.lastDecision.positionPortfolio.futureHeld.includes(1));
+	ourWizard.died=true;q.plan();assert.equal(q.wizardDefenseInfo,null);
+}
+console.log('AI_GRAPH17_WIZARD_DEFENSE_PASS: home conversion, reserved pool, alert/hysteresis/save, intercept, FIRE range, waiting GUARD, corridor and late arrival');

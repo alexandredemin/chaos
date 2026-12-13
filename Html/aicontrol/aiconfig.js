@@ -86,5 +86,6 @@ const AI_GRAPH_S17_CONFIG=Object.freeze({
 	wizardKillValue:100,armyKillMaxValue:20,armyKillStrengthScale:10,
 	positionReplacementMargin:.65,preparationValue:.15,
 	maxOperationETA:15,maxSyncWait:8,maxAssignmentTrials:2048,
-	holdThreatHalfLife:4,holdThreatHorizon:12,contestedReturnETA:2,holdArrivalSlack:1
+	holdThreatHalfLife:4,holdThreatHorizon:12,contestedReturnETA:2,holdArrivalSlack:1,
+	minGuardStrength:3,wizardPrealertETA:5,wizardInterceptETA:3,wizardAlertSlack:1
 });

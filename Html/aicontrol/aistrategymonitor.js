@@ -62,6 +62,16 @@ class AIStrategyView
 		const enemies=units.filter(u=>u&&!u.died&&u.player!==player&&
 			(!(planner.ai.isInvisibleUnit?.(u)??u.features?.invisible)||planner.ai.detectedInvisibleUnits?.has(u)))
 			.map(u=>({id:u.id,x:u.mapX,y:u.mapY,wizard:u===u.player?.wizard,strength:u===u.player?.wizard?0:planner.strength(u)}));
+		const defense=planner.wizardDefenseInfo;
+		if(planner.positionBased&&defense?.homeZone&&graph.areaZone[y*w+x]===defense.homeZone)
+		{
+			const id=defense.homeZone,ids=new Set(defense.guardIds||[]);
+			const strength=this.fighters(player).filter(u=>ids.has(u.id)&&AIOrder.is(this.order(u),'guard')&&AIOrder.target(this.order(u))===wizard&&
+				!this.order(u)?.state?.graphGoalKey&&graph.areaZone[u.mapY*w+u.mapX]===id&&
+				(u.mapX-x)**2+(u.mapY-y)**2<=AI_GUARD_CONFIG.maxRadius**2&&
+				(typeof checkLineOfSight!=='function'||checkLineOfSight(x,y,u.mapX,u.mapY,null,null,()=>true))).reduce((n,u)=>n+planner.strength(u),0);
+			if(strength>=defense.requiredStrength&&!enemies.some(e=>graph.areaZone[e.y*w+e.x]===id)&&!heldZones.includes(id))heldZones.push(id);
+		}
 		const snapshot={home:[x,y],heldZones,enemies},stamp=JSON.stringify(snapshot),cached=this.positionCache.get(planner);
 		if(cached?.graph===graph&&cached.stamp===stamp)return cached.result;
 		const result=new AIStrategicPosition(graph,snapshot).evaluate();
@@ -77,7 +87,7 @@ class AIStrategyView
 	}
 	static graphDiagnostics(graph)
 	{
-		return {positionEvaluation:this.positionEvaluation(graph),positionPortfolio:graph.lastDecision?.positionPortfolio,turn:graph.turn,activeKeys:[...(graph.activeKeys||[])],
+		return {positionEvaluation:this.positionEvaluation(graph),positionPortfolio:graph.lastDecision?.positionPortfolio,wizardDefense:graph.wizardDefenseInfo,turn:graph.turn,activeKeys:[...(graph.activeKeys||[])],
 			assignments:[...(graph.assignments||new Map())].map(([u,key])=>[u?.id,key]),
 			goals:(graph.lastDecision?.goals||[]).map(g=>({key:g.key,type:g.type,
 				status:g.status,required:g.required,value:g.value,zoneId:g.zoneId,taskForces:g.taskForces,
@@ -119,8 +129,9 @@ class AIStrategyView
 			lines.push('Strategic turn '+graph.turn+' | Score '+this.number(d?.score)+(d?.reason?' | '+d.reason:''));
             if(d?.reserveDiagnostics)lines.push('Reserve: '+d.reserveDiagnostics.assignments.length+' assignments | Unassigned strength '+this.number(d.reserveDiagnostics.guardStrength));
 			const p=this.positionEvaluation(graph),n=this.number.bind(this);
+			if(graph.wizardDefenseInfo){const w=graph.wizardDefenseInfo;lines.push('Wizard defense: '+w.mode+' | home Z'+w.homeZone+' | required '+n(w.requiredStrength)+' | GUARD '+n(w.guardPresentStrength)+' + '+n(w.guardIncomingStrength)+' incoming | INTERCEPT '+n(w.interceptStrength));}
 			if(d?.positionPortfolio)lines.push('Portfolio: '+n(d.positionPortfolio.current)+' → '+n(d.positionPortfolio.transition)+' → '+n(d.positionPortfolio.future)+' | ETA '+n(d.positionPortfolio.eta));
-			if(p)lines.push((graph.positionBased?'Position (actual) ':'Position (diagnostic) ')+n(p.score)+' / 100 | Reliable HOLD: '+(p.heldZones.join(', ')||'none'),
+			if(p)lines.push((graph.positionBased?'Position (actual) ':'Position (diagnostic) ')+n(p.score)+' / 100 | '+(graph.positionBased?'Reliable control: ':'Reliable HOLD: ')+(p.heldZones.join(', ')||'none'),
 				'  Security '+n(100*p.components.safeTerritory)+'% ('+p.territory.safeCount+'/'+p.zoneCount+' protected) | Access '+n(100*p.components.accessibleTerritory)+'% ('+p.territory.accessibleCount+'/'+p.zoneCount+' reachable)',
 				'  Offense '+n(100*p.components.offensivePosition)+'% | Wizard security '+n(100*p.components.wizardSecurity)+'% | Known enemies '+p.knownEnemyCount);
 			else lines.push('Position (diagnostic): waiting for topology / living wizard.');

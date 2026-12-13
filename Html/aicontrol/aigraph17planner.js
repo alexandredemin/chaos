@@ -3,12 +3,14 @@ class AIZoneThreatEvaluator
 {
 	constructor(planner,graph,visible,enemies)
 	{
-		this.zones=new Map();this.reports=new Map();const c=planner.config;
+		this.ai=planner.ai;
+		this.zones=new Map();this.reports=new Map();this.maps=new Map();const c=planner.config;
 		for(const e of enemies)
 		{
 			const speed=Math.max(1,e.config?.features?.move||1),local=planner.areaAt(graph,e.mapX,e.mapY),wizard=e===e.player?.wizard;
 			const strength=wizard?c.captureWizardStrength:planner.strength(e),costs=new Map();
 			const d=planner.ai.getMultiSourceDistanceMap(e,[[e.mapX,e.mapY]],{maxDist:c.holdThreatHorizon*speed,onUnit:()=>true}).distances;
+			this.maps.set(e,d);
 			if(local&&visible.has(local))costs.set(local,0);
 			for(let y=0;y<graph.height;y++)for(let x=0;x<graph.width;x++)
 			{
@@ -22,6 +24,31 @@ class AIZoneThreatEvaluator
 				this.zones.get(id).push({enemyId:e.id,wizard,strength,eta,weight,local:id===local});
 			}
 		}
+	}
+	// Approximate multi-turn attack ETA to a legal attack origin, not to the wizard's cell.
+	attackETA(enemy,wizard)
+	{
+		const d=this.maps.get(enemy);if(!d)return Infinity;
+		const system=this.ai.threatSystem;
+		if(system?.canBroadReach?.(enemy,wizard.mapX,wizard.mapY)&&system.getEnemyCache&&system.getEnemyDangerAt)
+		{
+			const cache=system.getEnemyCache(enemy);
+			if(cache&&system.getEnemyDangerAt(cache,enemy,wizard,wizard.mapX,wizard.mapY).total>AI_MATRIX_EPS)return 1;
+		}
+		const base=enemy.config?.features||{},speed=Math.max(1,base.move||1),abilities=Object.values(enemy.config?.abilities||{});
+		const range=type=>(base.abilityPoints===0?0:abilities.find(a=>a?.type===type)?.config?.range||0),fire=range('fire'),gas=wizard.features?.gasImmunity?0:range('gas'),jump=range('jump');
+		let best=Infinity;
+		for(let y=0;y<d.length;y++)for(let x=0;x<d[y].length;x++)
+		{
+			const cost=d[y][x];if(cost<0)continue;
+			const dx=Math.abs(x-wizard.mapX),dy=Math.abs(y-wizard.mapY),r2=dx*dx+dy*dy;
+			if(!r2)continue;
+			if((base.attackPoints??enemy.features?.attackPoints??1)>0&&dx<=1&&dy<=1)best=Math.min(best,Math.max(1,Math.ceil((cost+1)/speed)));
+			const sight=(fire&&r2<=fire*fire||jump&&r2<=jump*jump)&&typeof checkLineOfSight==='function'&&
+				checkLineOfSight(x,y,wizard.mapX,wizard.mapY,null,null,u=>u===enemy||u===wizard);
+			if(sight||gas&&r2<=gas*gas)best=Math.min(best,Math.max(1,Math.ceil(cost/speed)));
+		}
+		return best;
 	}
 	get(id)
 	{
@@ -45,11 +72,12 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		this.positionBased=true;
 	}
 
-	exportState(){return {...super.exportState(),version:3,config:{...this.config}};}
+	exportState(){return {...super.exportState(),version:3,config:{...this.config},wizardAlert:this.wizardAlert||null};}
 	restoreState(data)
 	{
 		if(data?.version!==3)return false;
 		if(data.config)Object.assign(this.config,data.config);
+		this.wizardAlert=data.wizardAlert||null;
 		return super.restoreState({...data,version:2});
 	}
 	isOffensive(type){return ['ATTACK_WIZARD','CAPTURE_ZONE','CLEANUP_ZONE'].includes(type);}
@@ -65,6 +93,106 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		const result=[];let strength=0;
 		for(const u of sorted){if(strength>=g.required)break;result.push(u);strength+=this.strength(u);}
 		return result;
+	}
+
+	// Home is a physical room; corridor catchments must not disable unrelated HOLDs.
+	homeZone(graph)
+	{
+		const w=this.ai.player.wizard;return w&&!w.died&&graph?this.areaAt(graph,w.mapX,w.mapY):0;
+	}
+
+	// Reserve defense before any portfolio trial. Interceptors and GUARD are disjoint.
+	wizardDefense(graph,enemies,threats,midTurn)
+	{
+		const ai=this.ai,w=ai.player.wizard,c=this.config,home=this.homeZone(graph),reserved=new Set();
+		ai.computeEnemiesInfo();
+		if(!w||w.died){ai.threats=[];this.wizardDefenseInfo=null;this.wizardAlert=null;this.homeGuards=new Set();this.homeInterceptors=new Set();return reserved;}
+		if(typeof ai.getWebPlanMap==='function')w.webPlan=ai.getWebPlanMap(w);
+		const troops=ai.player.units.filter(u=>u&&!u.died&&u!==w&&this.strength(u)>0),maps=this.unitDistances(troops);
+		ai.threatSystem?.syncDynamicBlockers?.();
+		const eta=(u,x,y)=>{const d=maps.get(u)?.distances?.[y]?.[x];return d>=0?d/Math.max(1,u.config?.features?.move||1):Infinity;};
+		const ring=[],radius=AI_GUARD_CONFIG.maxRadius;
+		for(let y=Math.max(0,w.mapY-radius);y<=Math.min(graph.height-1,w.mapY+radius);y++)for(let x=Math.max(0,w.mapX-radius);x<=Math.min(graph.width-1,w.mapX+radius);x++)
+		{
+			const d2=(x-w.mapX)**2+(y-w.mapY)**2;
+			if(!d2||d2>radius*radius||!graph.free[y*graph.width+x]||home&&this.areaAt(graph,x,y)!==home)continue;
+			if(typeof checkLineOfSight==='function'&&!checkLineOfSight(w.mapX,w.mapY,x,y,null,null,()=>true))continue;
+			ring.push([x,y]);
+		}
+		const guardETAs=new Map(troops.map(u=>[u,ring.length?Math.min(...ring.map(([x,y])=>eta(u,x,y))):eta(u,w.mapX,w.mapY)]));
+		const homeETA=u=>guardETAs.get(u)??Infinity;
+		const report=threats.get(home);
+		// These legacy reports include attacks on ordinary allies and have no timestamp.
+		// They are diagnostic only here: do not pin a remote attacker indefinitely.
+		ai.distantThreats=(ai.distantThreats||[]).filter(e=>enemies.includes(e));
+		const incoming=enemies.map(e=>{
+			const attackETA=threats.attackETA(e,w),d=threats.maps.get(e)?.[w.mapY]?.[w.mapX],speed=Math.max(1,e.config?.features?.move||1);
+			const zoneETA=home?(report.enemies.find(a=>a.enemyId===e.id)?.eta??Infinity):(d>=0?d/speed:Infinity);
+			return {enemy:e,attackETA,homeETA:zoneETA,strength:e===e.player?.wizard?c.captureWizardStrength:this.strength(e)};
+		});
+		const direct=incoming.filter(e=>e.attackETA<=c.wizardInterceptETA).sort((a,b)=>a.attackETA-b.attackETA||b.strength-a.strength||a.enemy.id-b.enemy.id);
+		const prior=this.wizardAlert?.home===home&&this.wizardAlert.mode!=='NORMAL',alertLimit=c.wizardPrealertETA+(prior?c.wizardAlertSlack:0);
+		const nearest=Math.min(Infinity,...incoming.map(e=>Math.min(e.homeETA,e.attackETA)));
+		const mode=direct.length?'INTERCEPT':nearest<=alertLimit?'PREALERT':'NORMAL';
+		if(this.wizardAlert?.mode!==mode||this.wizardAlert?.home!==home)ai.guardCoordinator?.invalidate?.();
+		this.wizardAlert={home,mode};
+		const homeThreat=home?report.total:incoming.reduce((n,e)=>n+(e.homeETA<=c.holdThreatHorizon?e.strength*2**(-e.homeETA/c.holdThreatHalfLife):0),0);
+		const immediate=direct.reduce((n,e)=>n+e.strength,0),required=Math.max(c.minGuardStrength,homeThreat,immediate);
+		ai.threats=direct.map(e=>({enemy:e.enemy,turns:e.attackETA,threatLevel:e.strength*(c.wizardInterceptETA+1-e.attackETA)}));
+		const committed=u=>this.isCommitted(this.goals.get(this.assignments.get(u)));
+		const active=u=>!midTurn||ai.canStillAct(u);
+		const interceptors=new Set(),guards=new Set();
+		for(const u of troops)if(AIOrder.is(ai.getOrder(u),'intercept')&&!direct.some(e=>e.enemy===AIOrder.target(ai.getOrder(u)))&&active(u))ai.setOrder(u,null);
+		// Keep timely existing interceptors, then match nearest reinforcements to each threat.
+		for(const e of direct)
+		{
+			const candidates=troops.filter(u=>!interceptors.has(u)&&eta(u,e.enemy.mapX,e.enemy.mapY)<=e.attackETA+2&&
+				(active(u)||AIOrder.is(ai.getOrder(u),'intercept')&&AIOrder.target(ai.getOrder(u))===e.enemy));
+			candidates.sort((a,b)=>Number(AIOrder.target(ai.getOrder(b))===e.enemy&&AIOrder.is(ai.getOrder(b),'intercept'))-Number(AIOrder.target(ai.getOrder(a))===e.enemy&&AIOrder.is(ai.getOrder(a),'intercept'))||
+				Number(committed(a))-Number(committed(b))||eta(a,e.enemy.mapX,e.enemy.mapY)-eta(b,e.enemy.mapX,e.enemy.mapY)||a.id-b.id);
+			let strength=0;
+			for(const u of candidates){if(strength>=e.strength)break;interceptors.add(u);strength+=this.strength(u);if(active(u))ai.setEngageOrder(u,e.enemy,{reason:'intercept',threatTurns:e.attackETA});}
+		}
+		// Unselected or stale interceptors must not silently escape the allocator.
+		for(const u of troops)if(!interceptors.has(u)&&AIOrder.is(ai.getOrder(u),'intercept')&&active(u))ai.setOrder(u,null);
+		const timelyIntercept=this.force([...interceptors].filter(u=>homeETA(u)<=Math.max(1,nearest)&&
+			eta(u,AIOrder.target(ai.getOrder(u))?.mapX,AIOrder.target(ai.getOrder(u))?.mapY)<=Math.max(1,nearest)+c.holdArrivalSlack));
+		// Keep one local bodyguard when possible, even with full interception coverage.
+		const need=Math.max(c.minGuardStrength,required-timelyIntercept);
+		const homeOrder=u=>AIOrder.is(ai.getOrder(u),'guard')&&AIOrder.target(ai.getOrder(u))===w&&!AIOrder.state(ai.getOrder(u))?.graphGoalKey;
+		const options=troops.filter(u=>!interceptors.has(u)&&Number.isFinite(homeETA(u))&&(!committed(u)||mode==='INTERCEPT')&&(active(u)||homeOrder(u)));
+		options.sort((a,b)=>homeETA(a)-homeETA(b)||eta(a,w.mapX,w.mapY)-eta(b,w.mapX,w.mapY)||Number(homeOrder(b))-Number(homeOrder(a))||this.strength(b)-this.strength(a)||a.id-b.id);
+		let strength=0;
+		for(const u of options){if(strength>=need)break;guards.add(u);strength+=this.strength(u);if(active(u)&&!homeOrder(u))ai.setOrder(u,AIOrder.create('guard',w,[w.mapX,w.mapY]));}
+		for(const u of [...interceptors,...guards])
+		{
+			reserved.add(u);
+			// A non-frozen territorial assignment cannot also count as home defense.
+			if(!committed(u)){this.assignments.delete(u);if(u.aiControl)u.aiControl.graphAssignment=null;}
+		}
+		this.defenseReserved=reserved;this.homeGuards=guards;this.homeInterceptors=interceptors;this.defenseMaps=maps;
+		const presentIds=[...guards].filter(u=>homeETA(u)===0).map(u=>u.id),present=this.force([...guards].filter(u=>homeETA(u)===0)),incomingStrength=strength-present;
+		// Only present, non-departing GUARD can credit an uncontested home room.
+		const controlled=!!home&&ring.length>0&&!report.localThreat&&present>=required;
+		let ready=0,total=0;for(const u of [...guards].sort((a,b)=>homeETA(a)-homeETA(b))){total+=this.strength(u);ready=Math.max(ready,homeETA(u));if(total>=required)break;}
+		const futureControlled=!!home&&ring.length>0&&!report.localThreat&&strength>=required&&ready<=nearest+c.holdArrivalSlack;
+		this.wizardDefenseInfo={mode,homeZone:home,requiredStrength:required,guardRequired:need,homeThreat,immediateThreat:immediate,nearestEnemyETA:Number.isFinite(nearest)?nearest:null,
+			guardPresentStrength:present,guardIncomingStrength:incomingStrength,guardShortfall:Math.max(0,need-strength),guardPresentIds:presentIds,
+			interceptStrength:this.force([...interceptors]),timelyInterceptStrength:timelyIntercept,
+			guardIds:[...guards].map(u=>u.id),interceptIds:[...interceptors].map(u=>u.id),controlled,futureControlled,guardReadyETA:futureControlled?ready:null,
+			enemies:incoming.map(e=>({enemyId:e.enemy.id,homeETA:Number.isFinite(e.homeETA)?e.homeETA:null,attackETA:Number.isFinite(e.attackETA)?e.attackETA:null,strength:e.strength}))};
+		return reserved;
+	}
+
+	// A moving wizard takes over its room; it cannot simultaneously be a territorial goal.
+	releaseHomeGoal(graph)
+	{
+		const home=this.homeZone(graph);if(!home)return;
+		for(const [key,g] of [...this.goals])if(g.zoneId===home&&['HOLD_ZONE','CAPTURE_ZONE','CLEANUP_ZONE'].includes(g.type))
+		{
+			this.finishGoal(key,'RELEASED','home room assigned to wizard defense');this.goals.delete(key);this.activeKeys=this.activeKeys.filter(k=>k!==key);
+			for(const [u,k] of [...this.assignments])if(k===key){this.assignments.delete(u);if(u.aiControl)u.aiControl.graphAssignment=null;if(!AIOrder.is(this.ai.getOrder(u),'intercept'))this.fallbackGuard(u);}
+		}
 	}
 
 	holdThreats(graph,visible,observed,enemies=this.known())
@@ -151,6 +279,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		const c=this.config,all=[],base=this.baseline,held=base.heldZones;
 		for(const h of holds)
 		{
+			if(h.zoneId===this.homeZone(graph))continue;
 			const local=observed.enemy.get(h.zoneId)||[],old=this.goals.get(h.key);
 			if(!local.length||h.contested){if(this.zone(h.zoneId,graph).area<=c.maxHoldArea||old?.type==='HOLD_ZONE')all.push(h);}
 			else
@@ -370,6 +499,8 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 	{
 		const assignments=new Map(chosen),ops=new Map(),details=[],removed=[],futureHeld=[],transitionHeld=[];
 		let time=0,preparing=0,prepBonus=0,combat=[];
+		if(ctx.homeDefense?.controlled)transitionHeld.push(ctx.homeDefense.homeZone);
+		if(ctx.homeDefense?.futureControlled){futureHeld.push(ctx.homeDefense.homeZone);time=Math.max(time,Math.ceil(ctx.homeDefense.guardReadyETA||0));}
 		for(const g of locked)
 		{
 			const state=this.goals.get(g.key),members=this.members(state.initialGroup).filter(u=>!ctx.reserved.has(u));
@@ -496,7 +627,8 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		else if(state.phase==='PREPARING'||tf&&!tf.launched)
 		{
 			const origin=tf?.zoneId||this.areaAt(graph,u.mapX,u.mapY),room=this.zone(origin,graph);
-			if(room&&this.inside(u,origin,graph)){pos=[room.x,room.y];Object.assign(options,{areaMode:'graphZone',state:{...options.state,areaMode:'graphZone',zoneId:origin}});}
+			if(this.homeZone(graph)&&this.inside(u,this.homeZone(graph),graph)){type='guard';target=ai.player.wizard;pos=[target.mapX,target.mapY];}
+			else if(room&&this.inside(u,origin,graph)){pos=[room.x,room.y];Object.assign(options,{areaMode:'graphZone',state:{...options.state,areaMode:'graphZone',zoneId:origin}});}
 			else {pos=state.waitPositions?.[u.id]||[u.mapX,u.mapY];options.radius=1;}
 		}
 		else
@@ -510,11 +642,12 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		const os=old?.state,ns=options.state;
 		if(AIOrder.type(old)===type&&AIOrder.target(old)===target&&os?.graph17&&os.graphGoalKey===state.key&&os.graphGoalType===state.type&&os.areaMode===ns.areaMode&&os.zoneId===ns.zoneId&&
 			(type==='engage'||AIOrder.targetPos(old)?.join(',')===pos.join(',')))return;
-		if(type==='engage')ai.setEngageOrder(u,target,options);else ai.setHoldOrder(u,pos,options);
+		if(type==='engage')ai.setEngageOrder(u,target,options);else if(type==='guard')ai.setOrder(u,AIOrder.create('guard',target,pos,options));else ai.setHoldOrder(u,pos,options);
 	}
 
 	resumeOrder(unit)
 	{
+		if(this.homeGuards?.has(unit)||this.homeInterceptors?.has(unit)&&!AIOrder.target(this.ai.getOrder(unit))){this.fallbackGuard(unit);return true;}
 		const s=this.goals.get(this.assignments.get(unit));
 		if(!s||s.finished||!this.lastGraph)return false;
 		this.writeOrder(unit,s,this.lastGraph,this.known());return true;
@@ -592,33 +725,37 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 	plan(midTurn=false)
 	{
 		const ai=this.ai;if(!midTurn)this.turn++;
-		const reserved=this.defendWizard(midTurn);
-		if(midTurn&&this.lastGraph)
+		const graph=ai.getTopologyGraph(),wizard=ai.player.wizard,enemies=this.known();
+		const valid=graph?.free&&wizard&&!wizard.died&&graph.free[wizard.mapY*graph.width+wizard.mapX];
+		if(this.lastGraph&&this.lastGraph!==graph){this.goals.clear();this.assignments.clear();this.activeKeys=[];this.cooldowns.clear();ai.holdCoordinator?.areas?.clear();ai.holdCoordinator?.groups?.clear();}
+		const visible=valid?this.visibleZones(graph):new Set(),observed=valid?this.observed(graph,visible):null,threats=valid?this.holdThreats(graph,visible,observed,enemies):null;
+		if(valid)this.releaseHomeGoal(graph);
+		const reserved=valid?this.wizardDefense(graph,enemies,threats,midTurn):this.defendWizard(midTurn);
+		if(midTurn&&this.lastGraph===graph&&valid)
 		{
 			for(const u of ai.player.units)if(u&&!u.died&&u!==ai.player.wizard&&!reserved.has(u)&&ai.canStillAct(u))
 			{
 				const control=ai.ensureUnitAIControl(u);control.target=null;control.plan=null;control.action=null;
 				if(!this.resumeOrder(u))this.fallbackGuard(u);
 			}
-			if(this.lastDecision)this.lastDecision.reserved=[...reserved];return;
+			if(this.lastDecision){this.lastDecision.reserved=[...reserved];this.lastDecision.wizardDefense=this.wizardDefenseInfo;}return;
 		}
-		const graph=ai.getTopologyGraph(),wizard=ai.player.wizard,enemies=this.known();
-		if(this.lastGraph&&this.lastGraph!==graph){this.goals.clear();this.assignments.clear();this.activeKeys=[];this.cooldowns.clear();ai.holdCoordinator?.areas?.clear();ai.holdCoordinator?.groups?.clear();}
 		this.lastGraph=graph;
 		const available=ai.player.units.filter(u=>u&&!u.died&&u!==wizard&&!reserved.has(u)&&this.strength(u)>0);
-		if(!graph?.free||!wizard||wizard.died||!graph.free[wizard.mapY*graph.width+wizard.mapX])
+		if(!valid)
 		{
+			this.wizardDefenseInfo=null;this.homeGuards=new Set();this.homeInterceptors=new Set();this.wizardAlert=null;
 			this.goals.clear();this.assignments.clear();this.activeKeys=[];for(const u of available){if(u.aiControl)u.aiControl.graphAssignment=null;this.fallbackGuard(u);}
 			this.lastDecision={turn:this.turn,goals:[],candidates:[],score:0,reason:'position unavailable',reserved:[...reserved]};return;
 		}
-		const visible=this.visibleZones(graph),observed=this.observed(graph,visible),threats=this.holdThreats(graph,visible,observed,enemies);
-		const holds=graph.zones.filter(z=>visible.has(z.id)).map(z=>this.holdGoal(z,graph,observed,threats));
+		const holds=graph.zones.filter(z=>visible.has(z.id)&&z.id!==this.homeZone(graph)).map(z=>this.holdGoal(z,graph,observed,threats));
 		this.advance(graph,enemies,reserved,holds,threats);
 		const held=this.currentHeld(available,graph,holds);
+		if(this.wizardDefenseInfo?.controlled)held.push(this.wizardDefenseInfo.homeZone);
 		this.evaluator=new AIStrategicPosition(graph,{home:[wizard.mapX,wizard.mapY],heldZones:held,enemies:enemies.map(e=>({id:e.id,x:e.mapX,y:e.mapY,wizard:e===e.player?.wizard,strength:this.strength(e)}))});
 		this.positionCache=new Map();this.baseline=this.position(held);
 		const candidates=this.makeCandidates(graph,visible,observed,threats,enemies,holds),all=candidates.mandatory.concat(candidates.optional);
-		const maps=this.unitDistances(available),ctx={graph,enemies,available,reserved,maps,threats,edges:new Map(),trials:0,truncated:false};
+		const maps=new Map(available.map(u=>[u,this.defenseMaps.get(u)])),ctx={graph,enemies,available,reserved,maps,threats,homeDefense:this.wizardDefenseInfo,edges:new Map(),trials:0,truncated:false};
 		this.assessHoldRoutes(all,available,maps,graph);
 		// A nearby surviving contested defender may return to the fight even if a normal
 		// new HOLD route would be rejected for passing a hostile cell.
@@ -640,13 +777,13 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		{
 			// Mandatory defenders/operations must survive even if a damaged garrison cannot fill a trial.
 			for(const u of available)if(!this.resumeOrder(u))this.fallbackGuard(u);
-			this.lastDecision={turn:this.turn,goals:[],candidates:all,score:0,reason:'no feasible portfolio; preserve orders',reserved:[...reserved],available:available.length};return;
+			this.lastDecision={turn:this.turn,goals:[],candidates:all,score:0,reason:'no feasible portfolio; preserve orders',wizardDefense:this.wizardDefenseInfo,reserved:[...reserved],available:available.length};return;
 		}
 		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.portfolios(this,plans,chosen,previous,new Set());
 		this.commit17(chosen,ctx);
 		this.lastDecision={turn:this.turn,goals:chosen.goals,candidates:all,score:chosen.score,allocationScore:chosen.score,
 			positionPortfolio:{...chosen.evaluation,trials:ctx.trials,portfolioCount:plans.length,truncated:ctx.truncated},
-			available:available.length,reserved:[...reserved],reason:chosen===previous&&chosen!==best?'position persistence':'best positional portfolio'};
+			available:available.length,reserved:[...reserved],wizardDefense:this.wizardDefenseInfo,reason:chosen===previous&&chosen!==best?'position persistence':'best positional portfolio'};
 	}
 }
 AIStrategicPlannerRegistry.register('graph17',ai=>new Graph17StrategicPlanner(ai));
