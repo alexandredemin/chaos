@@ -131,6 +131,7 @@ class AIStrategyView
 			const p=this.positionEvaluation(graph),n=this.number.bind(this);
 			if(graph.wizardDefenseInfo){const w=graph.wizardDefenseInfo;lines.push('Wizard defense: '+w.mode+' | home Z'+w.homeZone+' | required '+n(w.requiredStrength)+' | GUARD '+n(w.guardPresentStrength)+' + '+n(w.guardIncomingStrength)+' incoming | INTERCEPT '+n(w.interceptStrength));}
 			if(d?.positionPortfolio)lines.push('Portfolio: '+n(d.positionPortfolio.current)+' → '+n(d.positionPortfolio.transition)+(d.positionPortfolio.base!=null?' → base '+n(d.positionPortfolio.base):'')+' → '+n(d.positionPortfolio.future)+' | ETA '+n(d.positionPortfolio.eta));
+			if(d?.positionPortfolio?.offensiveFeasibility)lines.push('Offensive trials: '+Object.entries(d.positionPortfolio.offensiveFeasibility.counts).map(([k,v])=>k+' '+v).join(' | '));
 			if(d?.positionPortfolio?.defenseForecast)
 			{
 				const f=d.positionPortfolio;lines.push('Projected losses without operations: '+(f.baseLosses.join(', ')||'none')+' | with operations: '+(f.futureLosses.join(', ')||'none'));
@@ -381,7 +382,7 @@ const AIStrategyMonitor={
 			{
 				const r=document.createElement('div');r.style.cssText='display:flex;align-items:center;gap:6px;margin:5px 0';this.roster.appendChild(r);
 				const name=this.button(p.name,()=>this.select(p),r);name.style.flex='1';
-				const planner=this.selectBox(AIStrategicPlannerRegistry.list().map(id=>[id,id==='graph'?'Graph S1.6':id==='graph17'?'Graph S1.7.3a.1':id==='graph173b'?'Graph S1.7.3b':id==='legacy'?'Legacy':id]),id=>this.changePlanner(p,id),r);
+				const planner=this.selectBox(AIStrategicPlannerRegistry.list().map(id=>[id,id==='graph'?'Graph S1.6':id==='graph17'?'Graph S1.7.3a.1':id==='graph173b'?'Graph S1.7.4a':id==='legacy'?'Legacy':id]),id=>this.changePlanner(p,id),r);
 				const eye=this.button('Show',()=>this.renderer.player===p?this.setMode('off'):this.select(p),r);this.rows.set(p,{name,planner,eye});
 			}
 		}

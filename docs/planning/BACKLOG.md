@@ -56,3 +56,10 @@ D018/CORE-D009: regression отрицательного GAS + forced progress, p
 
 ## AI-057 — AI Benchmark (согласовано, отдельный будущий патч)
 Одинаковые spell decks и fixed summon sequence для всех сравниваемых AI, сохранение sequence/cursor/seed, обычные mana/upkeep/placement, advance cursor only on successful cast. Pentagram и экономика одинаково доступны; не вызывать случайно разные армии. Парные игры на одном начальном состоянии со swap planners. Позже fixed army/scripted reinforcements и simulator seed streams. Не менять Standard mode; не входит в AI-055.
+
+
+## AI-058 — S1.7.4a Offensive Feasibility (реализовано; игровой тест открыт)
+D020/EXP-014: только совместные route contacts и minimum garrisons HOLD/GUARD. Joint support по physical site и ETA, synchronize target, keep TF atomic, no assembly, split after divergence. S1.7.3b replaced in selector, historical ID/save v4. Проверить trace self-play, routeSupportSlack, attack vs rejected, actual reserves, timing/truncation. S1.7.3a.1 baseline unchanged.
+
+## AI-059 — HOLD limit & Strategic Initiative (предложение, не согласовано к реализации)
+Исследовать снятие фиксированного `maxHoldGoals` и резервирования HOLD slot CAPTURE, без изменения maxOffensiveGoals. Current shortlist ограничивает новые candidates, но existing HOLD остаются, а `selectPortfolio` рекурсивно перебирает subsets; maxAssignmentTrials=2048 на один portfolio, не на turn. Перед изменением проверить large maps/many retained rooms, cheap capacity/strength pruning и bounded global budget с гарантированным сравнением current portfolio. В EXP-014 снятие cap только в test override увеличило subsets/trials, но не изменило выбранные HOLD. Не изменять score/risk/advance model до результатов AI-058.

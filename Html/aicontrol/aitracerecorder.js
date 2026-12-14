@@ -91,13 +91,13 @@ const AITraceRecorder={
 			threats:(ai.threats||[]).map(t=>({enemyId:t.enemy?.id,turns:t.turns,threatLevel:t.threatLevel})),
 			distantThreats:(ai.distantThreats||[]).map(u=>u.id),units:ai.player.units.filter(Boolean).map(u=>this.unit(u))}));
 	},
-	portfolios(planner,plans,chosen,previous,expired)
+	portfolios(planner,plans,chosen,previous,expired,offensiveFeasibility=null)
 	{
 		this.record('strategy','strategy_portfolios',()=>{
-			const compact=p=>p?{score:p.score,evaluation:p.evaluation,goals:p.goals.map(g=>({key:g.key,type:g.type,strength:g.strength,required:g.required,goalScore:g.goalScore,taskForces:g.op?.forces,presentStrength:g.presentStrength,incomingStrength:g.incomingStrength,garrisonReadyETA:g.garrisonReadyETA,lateGarrison:g.lateGarrison})),
+			const compact=p=>p?{score:p.score,evaluation:p.evaluation,goals:p.goals.map(g=>({key:g.key,type:g.type,strength:g.strength,required:g.required,goalScore:g.goalScore,taskForces:g.op?.forces,routeContacts:g.op?.route?.contacts,presentStrength:g.presentStrength,incomingStrength:g.incomingStrength,garrisonReadyETA:g.garrisonReadyETA,lateGarrison:g.lateGarrison})),
 				assignments:[...p.assignments].map(([u,key])=>[u.id,key])}:null;
 			return {player:this.player(planner.ai.player),strategicTurn:planner.turn,expired:[...expired],chosen:compact(chosen),previous:compact(previous),
-				alternatives:plans.map(compact)};
+				alternatives:plans.map(compact),...(offensiveFeasibility?{offensiveFeasibility}:{})};
 		});
 	},
 	tactical(ai,u,order,goal,profile,result,testOverride,reason=null)

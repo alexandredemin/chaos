@@ -90,9 +90,10 @@ const AI_GRAPH_S17_CONFIG=Object.freeze({
 	minGuardStrength:3,wizardPrealertETA:5,wizardInterceptETA:3,wizardAlertSlack:1
 });
 
-// S1.7.3b: fixed forecast horizon, no implicit reinforcement of threatened HOLDs.
+// S1.7.4a (historical graph173b ID): defensive forecast and coordinated offense.
 const AI_GRAPH_S173B_CONFIG=Object.freeze({
 	...AI_GRAPH_S17_CONFIG,
 	defenseForecastHorizon:4,
-	holdReinforcementMaxETA:4
+	holdReinforcementMaxETA:4,
+	routeSupportSlack:2
 });

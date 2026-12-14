@@ -180,3 +180,97 @@ console.log('AI_GRAPH173B_LIFECYCLE_PASS: tie stability, donor minimum, reinforc
 	const back=ai.setStrategicPlanner('graph17');assert.equal(back.constructor.name,'Graph17StrategicPlanner');assert.equal(ai.getOrder(def),null);assert.equal(back.activeKeys.length,0);
 }
 console.log('AI_GRAPH173B_SWITCH_PASS: actual controller resets incompatible rosters in both directions');
+
+// S1.7.4a: the previous graph17 remains a control; graph173b now uses joint contact checks.
+{
+	reset(true);const a=unit(friend,29,6,10),b=unit(friend,38,6,10),foe=unit(enemy,47,6,10),q=makePlanner();
+	const {ctx,all}=snapshot(q),attack=all.find(g=>g.type==='ATTACK_WIZARD');
+	const groups=q.buildForces([a,b],graph),old=new (cls('Graph17StrategicPlanner'))(ai);
+	assert.equal(groups.length,2);assert(groups.every(g=>old.forceEdge(g,attack,{...ctx,edges:new Map()})===null),'baseline rejects each group alone');
+	const edges=groups.map(g=>q.forceEdge(g,attack,ctx));assert(edges.every(Boolean));
+	assert(edges.every(e=>q.operation(attack,[e],ctx)===null),'unsupported solo assaults still rejected');
+	const op=q.operation(attack,edges,ctx);assert(op?.ready,'joint crossing of the hostile room is now feasible');
+	assert.equal(op.strength,20);assert.equal(op.route.ordinary,10);assert.equal(op.route.enemyIds.length,1);
+	const contact=op.route.contacts.find(c=>c.site==='zone:3');assert(contact.safe&&contact.strength===20&&contact.participants.length===2);
+	assert.equal(op.forces[0].arrivalTurn,op.forces[1].arrivalTurn);
+	assert.equal(op.forces[0].startTurn+op.forces[0].arrivalETA,op.forces[1].startTurn+op.forces[1].arrivalETA);
+	const full=trials(q,[attack],ctx).find(p=>p.goals[0].op.ready&&p.goals[0].op.forces.length===2);
+	assert(full,'allocator actually considers the combined operation');assert.equal(full.assignments.get(a),attack.key);assert.equal(full.assignments.get(b),attack.key);
+	q.commit17(full,ctx);const restored=makePlanner();assert(restored.restoreState(plain(q.exportState())));
+	assert.deepEqual(plain(restored.goals.get(attack.key).taskForces),plain(q.goals.get(attack.key).taskForces));
+	console.log('COORDINATED_ROUTE',plain(op.route.contacts), 'arrival',op.eta);
+}
+// Unique corridor enemy only charges the passing group, not another force downstream.
+{
+	reset(true);const a=unit(friend,29,6,10),b=unit(friend,38,6,20),foe=unit(enemy,47,6,10),blocker=unit(enemy,32,6,8),q=makePlanner();
+	const {ctx,all}=snapshot(q),attack=all.find(g=>g.type==='ATTACK_WIZARD'),groups=q.buildForces([a,b],graph);
+	const edges=groups.map(g=>q.forceEdge(g,attack,ctx));assert(edges.every(Boolean));
+	assert.equal(q.operation(attack,edges,ctx),null,'support cannot be borrowed from another corridor');
+	const bad=ctx.offensiveFeasibility.examples.find(e=>e.reason==='unsupported route contact');assert(bad&&bad.site==='cell:'+(6*W+32)&&bad.strength===10);
+	blocker.testStrength=6;ctx.edges.clear();const safe=q.operation(attack,groups.map(g=>q.forceEdge(g,attack,ctx)),ctx);
+	assert(safe?.ready);assert.equal(safe.route.contacts.find(c=>c.site==='cell:'+(6*W+32)).strength,10);
+	assert.equal(safe.route.contacts.find(c=>c.site==='zone:3').strength,30);
+}
+// Separate arrival windows and route divergence do not create imaginary support.
+{
+	reset(false);const foe=unit(enemy,47,6,12),other=unit(enemy,32,6,12),q=makePlanner(),ctx={enemies:[foe,other]};
+	const a={group:{origin:'A'},contacts:[{site:'zone:3',enemyIds:[foe.id],first:2,ready:2,strength:10},{site:'cell:1',enemyIds:[other.id],first:5,ready:5,strength:10}]};
+	const b={group:{origin:'B'},contacts:[{site:'zone:3',enemyIds:[foe.id],first:2,ready:2,strength:10}]};
+	let checks=q.checkRouteContacts([a,b],[0,0],ctx);assert(checks[0].safe&&!checks[1].safe);
+	checks=q.checkRouteContacts([a,b],[0,3],ctx);assert(!checks[0].safe&&checks[0].strength===10);
+	// If the first force can clear the room on its own, a late second force is not charged the same enemy again.
+	a.contacts[0].strength=20;checks=q.checkRouteContacts([a,b],[0,5],ctx);assert(checks[0].safe&&checks[0].participants.length===1);
+}
+// Minimal sufficient subsets, actual arrivals, capacity, fractional strengths, deterministic ties.
+{
+	reset(false);const q=makePlanner(),a=unit(friend,45,5,8),b=unit(friend,46,5,8),c=unit(friend,47,5,5),d=unit(friend,48,5,4),e=unit(friend,49,5,2);
+	const us=[a,b,c,d,e],h={zoneId:3,required:10.66};
+	assert.equal(q.force(q.garrison(us,h,graph)),11,'exact subset 5+4+2 instead of 8+8');
+	assert.equal(q.force(q.minimumRoster(us,10.66,2)),12,'respect slot capacity');
+	assert.deepEqual([...q.minimumRoster(us,3,Infinity,u=>u===a?0:1)],[a],'do not replace present defender with distant weaker ones');
+	assert.deepEqual([...q.minimumRoster(us,10,Infinity,u=>u===a?0:u===b?1:2)],[a,b],'earliest adequate cohort');
+	assert.equal(q.force(q.minimumRoster(us,30)),27,'insufficient pool stays available to defense');
+	assert.equal(q.minimumRoster(us,0).length,0);
+	const frac=unit(friend,50,5,2.5);assert.equal(q.force(q.minimumRoster([e,frac,d],4.1)),4.5);
+	assert.deepEqual([...q.minimumRoster([a,b],7)],[a]);
+	// Compare exact DP to exhaustive enumeration for typical integral strengths.
+	let seed=123;const rand=n=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n;};
+	for(let i=0;i<100;i++){
+		const pool=Array.from({length:8},(_,j)=>({id:j,testStrength:1+rand(9),player:friend})),req=1+rand(25)+.2,cap=1+rand(8);
+		let min=Infinity,max=0;
+		for(let mask=0;mask<256;mask++){
+			const selected=pool.filter((u,j)=>mask&(1<<j));if(selected.length>cap)continue;
+			const sum=q.force(selected);max=Math.max(max,sum);if(sum>=req)min=Math.min(min,sum);
+		}
+		assert.equal(q.force(q.minimumRoster(pool,req,cap)),Number.isFinite(min)?min:max);
+	}
+}
+// Full wizard defense keeps a physically present adequate smaller roster, not the nearest heavy unit.
+{
+	reset(false);const heavy=unit(friend,3,2,8),light=unit(friend,2,3,4),q=makePlanner();q.plan();
+	assert(q.defenseReserved.has(light));assert(!q.defenseReserved.has(heavy));assert.equal(q.wizardDefenseInfo.guardPresentStrength,4);
+	assert.equal(q.config.maxHoldGoals,2);assert.equal(q.config.routeSupportSlack,2);
+}
+console.log('AI_GRAPH174A_PASS: actual joint routes, isolated corridor, late support, split routes, exact roster/100 exhaustive comparisons, GUARD, allocator and compatible save');
+// A real retained HOLD leaves the optimal minimum and contributes the complete surplus to offense.
+{
+	reset(true);const q=makePlanner(),us=[8,8,5,4,2].map((s,i)=>unit(friend,24+i,6,s));rememberHold(q,2,us);
+	const {ctx,all}=snapshot(q),h=all.find(g=>g.key==='zone:2'),attack=all.find(g=>g.type==='ATTACK_WIZARD');h.required=10.66;
+	const plan=trials(q,[h,attack],ctx).find(p=>p.goals.find(g=>g.key===attack.key)?.op.ready);
+	assert(plan);assert.equal(plan.goals.find(g=>g.key===h.key).strength,11);assert.equal(plan.goals.find(g=>g.key===attack.key).strength,16);
+	assert.equal(new Set([...plan.assignments.keys()]).size,5);
+	const oldState=plain(q.exportState());delete oldState.config.routeSupportSlack;
+	const restored=makePlanner();assert(restored.restoreState(oldState));assert.equal(restored.config.routeSupportSlack,2);
+}
+console.log('AI_GRAPH174A_RETAINED_GARRISON_PASS: reserve 16 from strength 27, historical version4 state compatible');
+
+// Physical room overlap, not an exact cell intersection, suffices for timely support.
+{
+	reset(true);const q=makePlanner(),a=unit(friend,43,6,8),b=unit(friend,51,6,8),foe=unit(enemy,47,6,10),ctx={graph,enemies:[foe,target],maps:q.unitDistances([a,b])};
+	const attack={target,targetId:target.id,zoneId:4};
+	const edges=[{group:{origin:'left',members:[a]},paths:[{cells:[[44,6],[45,5]]}]},{group:{origin:'right',members:[b]},paths:[{cells:[[50,6],[49,7]]}]}];
+	for(const e of edges)e.contacts=q.routeContacts(e,attack,ctx);
+	const checks=q.checkRouteContacts(edges,[0,0],ctx);
+	assert.equal(checks.length,1);assert.equal(checks[0].site,'zone:3');assert.equal(checks[0].strength,16);assert(checks[0].safe);
+}
+console.log('AI_GRAPH174A_ROOM_ENTRANCES_PASS: disjoint cells in one hostile room');

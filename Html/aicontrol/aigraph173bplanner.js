@@ -1,4 +1,5 @@
-// S1.7.3b: defensive operations use the same portfolio and physical Task Forces.
+// S1.7.4a: defensive portfolios with coordinated routes and minimum garrisons.
+// Keep the historical graph173b ID and save format for compatibility.
 // Keep graph17 (S1.7.3a.1) selectable as a control strategy.
 class Graph173bStrategicPlanner extends Graph17StrategicPlanner
 {
@@ -100,23 +101,166 @@ class Graph173bStrategicPlanner extends Graph17StrategicPlanner
 	}
 
 	required17(g,ctx,route){return this.isSpecialOperation(g)?Math.max(AI_MATRIX_EPS,g.required):super.required17(g,ctx,route);}
+	// Earliest adequate arrival cohort, then exact minimum sufficient indivisible strength.
+	// Keep all present defenders if they cannot cover the requirement alone and fit the capacity.
+	minimumRoster(options,required,capacity=Infinity,eta=()=>0)
+	{
+		if(required<=AI_MATRIX_EPS||capacity<=0)return [];
+		const entries=options.map((u,i)=>({u,i,eta:eta(u),s:this.strength(u)})).filter(e=>e.s>0&&Number.isFinite(e.eta));
+		entries.sort((a,b)=>a.eta-b.eta||a.i-b.i||a.u.id-b.u.id);
+		const cap=Math.min(entries.length,Number.isFinite(capacity)?Math.max(0,Math.floor(capacity)):entries.length);
+		if(!cap)return [];
+		const strongest=(es,n)=>[...es].sort((a,b)=>b.s-a.s||a.eta-b.eta||a.i-b.i).slice(0,n);
+		const total=es=>es.reduce((n,e)=>n+e.s,0);
+		if(total(strongest(entries,cap))<required-AI_MATRIX_EPS)return strongest(entries,cap).map(e=>e.u);
+		let eligible=[];
+		for(const e of entries)
+		{
+			eligible.push(e);
+			if(total(strongest(eligible,cap))>=required-AI_MATRIX_EPS)
+			{eligible=entries.filter(a=>a.eta<=e.eta);break;}
+		}
+		let fixed=eligible.filter(e=>e.eta===0);
+		if(total(fixed)>=required-AI_MATRIX_EPS||fixed.length>cap||total(fixed)+total(strongest(eligible.filter(e=>e.eta!==0),cap-fixed.length))<required-AI_MATRIX_EPS)fixed=[];
+		const pool=eligible.filter(e=>!fixed.includes(e)),need=required-total(fixed),slots=cap-fixed.length;
+		// Positive strengths: only keep states below the target, plus the best sufficient sum.
+		// Current combat values are integers or half-integers; equal sums need only the shortest roster.
+		const sums=new Map([[0,[]]]);let best=null,bestSum=Infinity;
+		for(const e of pool)for(const [sum,roster] of [...sums])
+		{
+			if(roster.length>=slots)continue;
+			const next=sum+e.s,chosen=roster.concat(e);
+			if(next>=need-AI_MATRIX_EPS)
+			{
+				if(next<bestSum-AI_MATRIX_EPS||Math.abs(next-bestSum)<=AI_MATRIX_EPS&&chosen.length<best.length){best=chosen;bestSum=next;}
+			}
+			else if(!sums.has(next)||chosen.length<sums.get(next).length)sums.set(next,chosen);
+		}
+		return fixed.concat(best||strongest(pool,slots)).map(e=>e.u);
+	}
+	garrisonETA(u,g,ctx)
+	{
+		const cache=ctx.zoneETAs||(ctx.zoneETAs=new Map()),key=u.id+':'+g.zoneId;
+		if(!cache.has(key))cache.set(key,this.zoneETA(u,g.zoneId,ctx.graph,ctx.maps));
+		return cache.get(key);
+	}
+	garrison(us,g,graph,ctx=null)
+	{
+		return this.minimumRoster(us,g.required,Infinity,u=>ctx?this.garrisonETA(u,g,ctx):this.inside(u,g.zoneId,graph)?0:1);
+	}
+	initialGarrison(old,g,ctx,pool)
+	{
+		if(this.goals.get(g.key)?.type!=='HOLD_ZONE')return [];
+		// A local eligible replacement may be better than retaining an incoming old assignee.
+		const local=this.isDefending(g)?[]:[...pool].filter(u=>!old.includes(u)&&g.holdEligible.has(u)&&this.inside(u,g.zoneId,ctx.graph));
+		return this.minimumRoster(old.concat(local),g.required,Math.max(g.capacity??0,old.length),u=>this.garrisonETA(u,g,ctx));
+	}
+	holdRoster(options,required,capacity,g,ctx)
+	{
+		return this.minimumRoster(options,required,capacity,u=>this.garrisonETA(u,g,ctx));
+	}
+	allowForceRoute(g,strength,union)
+	{
+		// Aid still moves independently; offensive feasibility is tested after grouping.
+		return !this.isSpecialOperation(g)||super.allowForceRoute(g,strength,union);
+	}
+	// Each hostile physical room is one battle site; in corridors use the exact enemy cell.
+	// A force only contributes the members whose paths actually traverse that site.
+	routeContacts(edge,g,ctx)
+	{
+		const graph=ctx.graph,W=graph.width,objective=g.target?this.areaAt(graph,g.target.mapX,g.target.mapY):g.zoneId;
+		const site=(x,y)=>{const a=this.areaAt(graph,x,y);return a?'zone:'+a:'cell:'+ (y*W+x);};
+		const hostile=new Map();
+		for(const e of ctx.enemies)
+		{
+			if(e===g.target||e.id===g.targetId||objective>0&&this.areaAt(graph,e.mapX,e.mapY)===objective)continue;
+			const k=site(e.mapX,e.mapY);if(!hostile.has(k))hostile.set(k,[]);hostile.get(k).push(e);
+		}
+		const visits=new Map();
+		for(let i=0;i<edge.group.members.length;i++)
+		{
+			const u=edge.group.members[i],data=ctx.maps.get(u),d=data?.distances||data,speed=Math.max(1,u.config?.features?.move||1),seen=new Set();
+			for(const [x,y] of [[u.mapX,u.mapY],...edge.paths[i].cells])
+			{
+				const k=site(x,y);if(!hostile.has(k)||seen.has(k))continue;seen.add(k);
+				const eta=Math.ceil(Math.max(0,((d?.[y]?.[x]??0)-1))/speed);
+				if(!visits.has(k))visits.set(k,{site:k,enemyIds:hostile.get(k).map(e=>e.id),first:eta,ready:eta,strength:0});
+				const v=visits.get(k);v.first=Math.min(v.first,eta);v.ready=Math.max(v.ready,eta);v.strength+=this.strength(u);
+			}
+		}
+		return [...visits.values()];
+	}
+	// Check each site at its first contact. The first TF is treated as atomic; other
+	// TFs contribute only if their participating members reach it within the slack.
+	// Once a site is cleared it is not charged twice; no permanent union after paths diverge.
+	checkRouteContacts(edges,delays,ctx)
+	{
+		const sites=new Map(),checks=[],slack=this.config.routeSupportSlack;
+		for(let i=0;i<edges.length;i++)for(const v of edges[i].contacts||[])
+		{
+			if(!sites.has(v.site))sites.set(v.site,{enemyIds:v.enemyIds,forces:[]});
+			sites.get(v.site).forces.push({origin:edges[i].group.origin,first:v.first+delays[i],ready:v.ready+delays[i],strength:v.strength});
+		}
+		for(const [site,v] of sites)
+		{
+			v.forces.sort((a,b)=>a.first-b.first||a.ready-b.ready||a.origin.localeCompare(b.origin));
+			const first=v.forces[0].first,participants=v.forces.filter((f,i)=>i===0||f.ready<=first+slack);
+			const enemies=ctx.enemies.filter(e=>v.enemyIds.includes(e.id)),ordinary=this.force(enemies.filter(e=>e!==e.player?.wizard)),wizards=enemies.filter(e=>e===e.player?.wizard).length;
+			const strength=participants.reduce((n,f)=>n+f.strength,0),required=ordinary*this.config.captureStrengthFactor+wizards*this.config.captureWizardStrength;
+			checks.push({site,enemyIds:v.enemyIds,first,strength,required,forces:v.forces,participants:participants.map(f=>f.origin),safe:strength>=required-AI_MATRIX_EPS});
+		}
+		return checks.sort((a,b)=>a.first-b.first||a.site.localeCompare(b.site));
+	}
+	offenseDiagnostic(ctx,g,reason,detail=null)
+	{
+		const d=ctx.offensiveFeasibility||(ctx.offensiveFeasibility={counts:{},examples:[]});
+		d.counts[reason]=(d.counts[reason]||0)+1;
+		if(detail&&d.examples.length<16&&!d.examples.some(e=>e.goal===g.key&&e.reason===reason))d.examples.push({goal:g.key,reason,...detail});
+	}
 	forceEdge(group,g,ctx)
 	{
 		if(this.isSpecialOperation(g)&&group.members.every(u=>this.assignments.get(u)===this.zoneKey(g.zoneId)&&this.inside(u,g.zoneId,ctx.graph)))return null;
-		const edge=super.forceEdge(group,g,ctx);if(!edge||!this.isSpecialOperation(g))return edge;
+		const edge=super.forceEdge(group,g,ctx);
+		if(!this.isSpecialOperation(g))
+		{
+			if(!edge){this.offenseDiagnostic(ctx,g,'unreachable route');return null;}
+			if(!edge.contacts)edge.contacts=this.routeContacts(edge,g,ctx);
+			return edge;
+		}
+		if(!edge)return null;
 		const arrival=Math.max(...group.members.map(u=>this.zoneETA(u,g.zoneId,ctx.graph,ctx.maps)));
 		if(!Number.isFinite(arrival)||arrival>this.config.holdReinforcementMaxETA)return null;
 		return {...edge,eta:arrival,arrival};
 	}
 	operation(g,edges,ctx)
 	{
-		if(!this.isSpecialOperation(g))return super.operation(g,edges,ctx);
+		if(!this.isSpecialOperation(g))return this.coordinatedOperation(g,edges,ctx);
 		if(!edges.length)return null;
 		const strength=edges.reduce((n,e)=>n+e.strength,0),eta=Math.max(...edges.map(e=>e.arrival)),ids=new Set(edges.flatMap(e=>e.risk.enemyIds)),routeEnemies=ctx.enemies.filter(e=>ids.has(e.id));
 		return {required:g.required,strength,eta,route:{enemyIds:[...ids],ordinary:this.force(routeEnemies.filter(e=>e!==e.player?.wizard)),wizards:routeEnemies.filter(e=>e===e.player?.wizard).length,routeCount:edges.reduce((n,e)=>n+e.paths.length,0)},
 			// ready here means dispatchable; outcome is decided separately by arrival forecast.
 			ready:true,forces:edges.map(e=>({origin:e.group.origin,zoneId:e.group.zoneId,memberIds:e.group.members.map(u=>u.id),
 				eta:e.eta,arrivalETA:e.arrival,startTurn:this.turn,contactTurn:this.turn+Math.ceil(e.arrival),strength:e.strength,launched:true}))};
+	}
+
+	// Synchronize arrival at the objective, not at an arbitrary first hostile room.
+	coordinatedOperation(g,edges,ctx)
+	{
+		if(!edges.length)return null;
+		const arrival=Math.max(...edges.map(e=>e.arrival)),delays=edges.map(e=>arrival-e.arrival);
+		const reject=(reason,detail)=>{this.offenseDiagnostic(ctx,g,reason,detail);return null;};
+		if(delays.some(d=>d>this.config.maxSyncWait)||edges.some((e,i)=>e.eta+delays[i]>this.config.maxOperationETA))return reject('synchronization deadline',{arrival,delays});
+		if(edges.some((e,i)=>e.minContact===0&&delays[i]>0))return reject('unsafe origin wait',{arrival,delays});
+		const contacts=this.checkRouteContacts(edges,delays,ctx),blocked=contacts.find(c=>!c.safe);
+		if(blocked)return reject('unsupported route contact',blocked);
+		// Keep the existing whole-operation strength requirement, with unique enemy IDs.
+		// Enemies already included in the target room requirement must not be added again.
+		const ids=new Set(edges.flatMap(e=>e.risk.enemyIds).concat(contacts.flatMap(c=>c.enemyIds))),routeEnemies=ctx.enemies.filter(e=>ids.has(e.id)&&e.id!==g.targetId&&this.areaAt(ctx.graph,e.mapX,e.mapY)!==g.zoneId);
+		const route={enemyIds:routeEnemies.map(e=>e.id),ordinary:this.force(routeEnemies.filter(e=>e!==e.player?.wizard)),wizards:routeEnemies.filter(e=>e===e.player?.wizard).length,routeCount:edges.reduce((n,e)=>n+e.paths.length,0),contacts};
+		const required=this.required17(g,ctx,route),strength=edges.reduce((n,e)=>n+e.strength,0),ready=strength>=required;
+		this.offenseDiagnostic(ctx,g,ready?'ready operation':'insufficient operation strength',{strength,required,arrival});
+		return {required,strength,eta:arrival,route,ready,forces:edges.map((e,i)=>({origin:e.group.origin,zoneId:e.group.zoneId,memberIds:e.group.members.map(u=>u.id),
+			eta:e.eta,arrivalETA:e.arrival,startTurn:this.turn+delays[i],contactTurn:this.turn+delays[i]+e.eta,arrivalTurn:this.turn+arrival,strength:e.strength,launched:false}))};
 	}
 
 	// The same evaluator and enemy denominator are used in all four states.

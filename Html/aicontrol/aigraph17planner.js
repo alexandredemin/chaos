@@ -95,6 +95,17 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		return result;
 	}
 
+	// Default roster policy for graph17; newer planners can optimize the same eligible pool.
+	minimumRoster(options,required,capacity=Infinity,eta=null)
+	{
+		const result=[];let strength=0;
+		for(const u of options){if(strength>=required||result.length>=capacity)break;result.push(u);strength+=this.strength(u);}
+		return result;
+	}
+	initialGarrison(old,g,ctx,pool){return this.garrison(old,g,ctx.graph);}
+	holdRoster(options,required,capacity,g,ctx){return this.minimumRoster(options,required,capacity);}
+	allowForceRoute(g,strength,union){return strength>=union.ordinary*this.config.captureStrengthFactor+union.wizards*this.config.captureWizardStrength;}
+
 	// Home is a physical room; corridor catchments must not disable unrelated HOLDs.
 	homeZone(graph)
 	{
@@ -163,7 +174,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		const options=troops.filter(u=>!interceptors.has(u)&&Number.isFinite(homeETA(u))&&(!committed(u)||mode==='INTERCEPT')&&(active(u)||homeOrder(u)));
 		options.sort((a,b)=>homeETA(a)-homeETA(b)||eta(a,w.mapX,w.mapY)-eta(b,w.mapX,w.mapY)||Number(homeOrder(b))-Number(homeOrder(a))||this.strength(b)-this.strength(a)||a.id-b.id);
 		let strength=0;
-		for(const u of options){if(strength>=need)break;guards.add(u);strength+=this.strength(u);if(active(u)&&!homeOrder(u))ai.setOrder(u,AIOrder.create('guard',w,[w.mapX,w.mapY]));}
+		for(const u of this.minimumRoster(options,need,Infinity,homeETA)){guards.add(u);strength+=this.strength(u);if(active(u)&&!homeOrder(u))ai.setOrder(u,AIOrder.create('guard',w,[w.mapX,w.mapY]));}
 		for(const u of [...interceptors,...guards])
 		{
 			reserved.add(u);
@@ -433,9 +444,9 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 			contacts.push(eta);contact=Math.max(contact,eta);
 		}
 		const risk=this.assessRoutes(paths,g,ctx,true),union=this.assessRoutes(paths,g,ctx),strength=this.force(group.members);
-		// Each independently moving force must be strong enough for known resistance before
-		// the shared objective. At the objective itself the forces can combine.
-		if(strength<union.ordinary*this.config.captureStrengthFactor+union.wizards*this.config.captureWizardStrength)
+		// Baseline checks each force independently; the newer offensive policy defers
+		// this check until all participating routes and their start times are known.
+		if(!this.allowForceRoute(g,strength,union))
 		{ctx.edges.set(key,null);return null;}
 		const result={group,paths,eta:contact,arrival,minContact:Math.min(...contacts),risk,strength};
 		ctx.edges.set(key,result);return result;
@@ -474,7 +485,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		for(const g of holds)
 		{
 			const old=[...pool].filter(u=>this.assignments.get(u)===g.key&&this.goals.get(g.key)?.type==='HOLD_ZONE'&&(g.holdEligible.has(u)||g.contested&&this.inside(u,g.zoneId,ctx.graph)));
-			const keep=g.contested?old:this.garrison(old,g,ctx.graph);
+			const keep=g.contested?old:this.initialGarrison(old,g,ctx,pool);
 			for(const u of keep){base.set(u,g.key);pool.delete(u);}
 		}
 		// New/deficient HOLD can reserve a minimum from uncommitted local GUARD troops
@@ -485,7 +496,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 			const kept=[...base].filter(([,k])=>k===g.key).map(([u])=>u);let strength=this.force(kept),count=kept.length;
 			const candidates=[...pool].filter(u=>g.holdEligible.has(u)&&(!oldHoldOrigin(u)||this.inside(u,g.zoneId,ctx.graph)))
 				.sort((a,b)=>Number(this.inside(b,g.zoneId,ctx.graph))-Number(this.inside(a,g.zoneId,ctx.graph))||this.travelTurns(a,g,ctx.maps)-this.travelTurns(b,g,ctx.maps)||a.id-b.id);
-			for(const u of candidates){if(strength>=this.automaticHoldRequired(g)||count>=g.capacity)break;base.set(u,g.key);pool.delete(u);strength+=this.strength(u);count++;}
+			for(const u of this.holdRoster(candidates,this.automaticHoldRequired(g)-strength,g.capacity-count,g,ctx)){base.set(u,g.key);pool.delete(u);}
 		}
 		const groups=fresh.length?this.buildForces([...pool],ctx.graph):[],edges=groups.map(group=>fresh.map(g=>this.forceEdge(group,g,ctx)));
 		const selected=fresh.map(()=>[]),chosen=new Map(base),limit=this.config.maxAssignmentTrials;
@@ -544,7 +555,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		{
 			let strength=this.force(membersOf(g));
 			const options=free().filter(u=>g.holdEligible.has(u)).sort((a,b)=>Number(this.inside(b,g.zoneId,ctx.graph))-Number(this.inside(a,g.zoneId,ctx.graph))||this.travelTurns(a,g,ctx.maps)-this.travelTurns(b,g,ctx.maps)||a.id-b.id);
-			for(const u of options){if(strength>=this.automaticHoldRequired(g)||membersOf(g).length>=g.capacity)break;addHold(g,u);strength+=this.strength(u);}
+			for(const u of this.holdRoster(options,this.automaticHoldRequired(g)-strength,g.capacity-membersOf(g).length,g,ctx)){addHold(g,u);strength+=this.strength(u);}
 			if(strength<g.required&&!g.contested&&this.goals.get(g.key)?.type!=='HOLD_ZONE')return;
 		}
 		// Keep unneeded surplus in its existing HOLD, send released groups and eligible GUARD batches forward.
@@ -797,10 +808,10 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 			for(const u of available)if(!this.resumeOrder(u))this.fallbackGuard(u);
 			this.lastDecision={turn:this.turn,goals:[],candidates:all,score:0,reason:'no feasible portfolio; preserve orders',wizardDefense:this.wizardDefenseInfo,reserved:[...reserved],available:available.length};return;
 		}
-		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.portfolios(this,plans,chosen,previous,new Set());
+		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.portfolios(this,plans,chosen,previous,new Set(),ctx.offensiveFeasibility);
 		this.commit17(chosen,ctx);
 		this.lastDecision={turn:this.turn,goals:chosen.goals,candidates:all,score:chosen.score,allocationScore:chosen.score,
-			positionPortfolio:{...chosen.evaluation,trials:ctx.trials,portfolioCount:plans.length,truncated:ctx.truncated,...(ctx.guardForecastRejected?{guardForecastRejected:ctx.guardForecastRejected}:{})},
+			positionPortfolio:{...chosen.evaluation,trials:ctx.trials,portfolioCount:plans.length,truncated:ctx.truncated,...(ctx.guardForecastRejected?{guardForecastRejected:ctx.guardForecastRejected}:{}),...(ctx.offensiveFeasibility?{offensiveFeasibility:ctx.offensiveFeasibility}:{})},
 			available:available.length,reserved:[...reserved],wizardDefense:this.wizardDefenseInfo,reason:chosen===previous&&chosen!==best?'position persistence':'best positional portfolio'};
 	}
 }
