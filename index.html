@@ -57,6 +57,7 @@
     <script type="text/javascript" src="Html/aicontrol/aigraphstrategicplanner.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aigraph17planner.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aigraph173bplanner.js"></script>
+    <script type="text/javascript" src="Html/aicontrol/aigraph174bplanner.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aitracerecorder.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aistrategymonitor.js"></script>
     <script type="text/javascript" src="Html/aicontrol/aitest.js"></script>
@@ -966,6 +967,8 @@
                 graphS17: p.aiControl?.getStrategicPlannerName?.()==='graph17'
                     ?(trace?p.aiControl.strategicPlanner?.exportState?.()??null:p.aiControl.getStrategicPlanner().exportState()):null,
                 graphS173b: p.aiControl?.getStrategicPlannerName?.()==='graph173b'
+                    ?(trace?p.aiControl.strategicPlanner?.exportState?.()??null:p.aiControl.getStrategicPlanner().exportState()):null,
+                graphS174b: p.aiControl?.getStrategicPlannerName?.()==='graph174b'
                     ?(trace?p.aiControl.strategicPlanner?.exportState?.()??null:p.aiControl.getStrategicPlanner().exportState()):null,
                 fogExplored: playerUsesFogOfWar(p) && p.fogExplored
                 ? p.fogExplored.map(row => row.map(v => v ? 1 : 0))

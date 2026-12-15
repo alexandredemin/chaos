@@ -87,7 +87,7 @@ class AIStrategyView
 	}
 	static graphDiagnostics(graph)
 	{
-		return {positionEvaluation:this.positionEvaluation(graph),positionPortfolio:graph.lastDecision?.positionPortfolio,wizardDefense:graph.wizardDefenseInfo,turn:graph.turn,activeKeys:[...(graph.activeKeys||[])],
+		return {positionEvaluation:this.positionEvaluation(graph),positionPortfolio:graph.lastDecision?.positionPortfolio,portfolioSearch:graph.lastDecision?.portfolioSearch,wizardDefense:graph.wizardDefenseInfo,turn:graph.turn,activeKeys:[...(graph.activeKeys||[])],
 			assignments:[...(graph.assignments||new Map())].map(([u,key])=>[u?.id,key]),
 			goals:(graph.lastDecision?.goals||[]).map(g=>({key:g.key,type:g.type,
 				status:g.status,required:g.required,value:g.value,zoneId:g.zoneId,taskForces:g.taskForces,
@@ -131,6 +131,7 @@ class AIStrategyView
 			const p=this.positionEvaluation(graph),n=this.number.bind(this);
 			if(graph.wizardDefenseInfo){const w=graph.wizardDefenseInfo;lines.push('Wizard defense: '+w.mode+' | home Z'+w.homeZone+' | required '+n(w.requiredStrength)+' | GUARD '+n(w.guardPresentStrength)+' + '+n(w.guardIncomingStrength)+' incoming | INTERCEPT '+n(w.interceptStrength));}
 			if(d?.positionPortfolio)lines.push('Portfolio: '+n(d.positionPortfolio.current)+' → '+n(d.positionPortfolio.transition)+(d.positionPortfolio.base!=null?' → base '+n(d.positionPortfolio.base):'')+' → '+n(d.positionPortfolio.future)+' | ETA '+n(d.positionPortfolio.eta));
+			if(d?.portfolioSearch){const s=d.portfolioSearch;lines.push('Portfolio search: '+s.visited+' visited / '+s.feasible+' feasible | '+s.elapsedMs+' ms'+(d.positionPortfolio?.truncated?' (bounded assignments)':''));}
 			if(d?.positionPortfolio?.offensiveFeasibility)lines.push('Offensive trials: '+Object.entries(d.positionPortfolio.offensiveFeasibility.counts).map(([k,v])=>k+' '+v).join(' | '));
 			if(d?.positionPortfolio?.defenseForecast)
 			{
@@ -338,7 +339,7 @@ const AIStrategyMonitor={
 		const limit=(label,key)=>{
 			el('span',label,this.limitRow);
 			return this.selectBox([['1','1'],['2','2'],['3','3']],v=>{
-				const graph=AIStrategyView.graph(this.selected);if(!graph)return;
+				const graph=AIStrategyView.graph(this.selected);if(!graph||(key==='maxHoldGoals'&&graph.config.maxHoldGoals===null)||!['1','2','3'].includes(v))return;
 				graph.config[key]=Number(v);delete graph.config.maxActiveGoals;
 				this.notice.textContent='Goal limits apply at next planning';
 				if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.record('strategy','planner_config_changed',()=>({player:AITraceRecorder.player(this.selected),[key]:Number(v)}));
@@ -346,6 +347,7 @@ const AIStrategyMonitor={
 		};
 		this.offensiveLimit=limit('Max attack:','maxOffensiveGoals');
 		this.holdLimit=limit('Max HOLD:','maxHoldGoals');
+		const unlimited=el('option','Unlimited',this.holdLimit);unlimited.value='unlimited';unlimited.disabled=true;
 		this.summary=el('pre','',this.panel);this.summary.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:8px;border:1px solid #515b65;line-height:1.45';
 		const details=el('details','',this.panel);this.details=details;el('summary','Candidates / allocation / operation details',details);this.detail=el('pre','',details);this.detail.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font:11px monospace;max-height:260px;overflow:auto';details.ontoggle=()=>{if(details.open)this.refresh();};
 		const footer=row(this.panel);this.button('Export snapshot (.json)',()=>{
@@ -382,7 +384,7 @@ const AIStrategyMonitor={
 			{
 				const r=document.createElement('div');r.style.cssText='display:flex;align-items:center;gap:6px;margin:5px 0';this.roster.appendChild(r);
 				const name=this.button(p.name,()=>this.select(p),r);name.style.flex='1';
-				const planner=this.selectBox(AIStrategicPlannerRegistry.list().map(id=>[id,id==='graph'?'Graph S1.6':id==='graph17'?'Graph S1.7.3a.1':id==='graph173b'?'Graph S1.7.4a':id==='legacy'?'Legacy':id]),id=>this.changePlanner(p,id),r);
+				const planner=this.selectBox(AIStrategicPlannerRegistry.list().map(id=>[id,id==='graph'?'Graph S1.6':id==='graph17'?'Graph S1.7.3a.1':id==='graph173b'?'Graph S1.7.4a':id==='graph174b'?'Graph S1.7.4b (Unlimited HOLD)':id==='legacy'?'Legacy':id]),id=>this.changePlanner(p,id),r);
 				const eye=this.button('Show',()=>this.renderer.player===p?this.setMode('off'):this.select(p),r);this.rows.set(p,{name,planner,eye});
 			}
 		}
@@ -413,7 +415,8 @@ const AIStrategyMonitor={
 		this.heading.textContent=p?p.name+(p===this.turnPlayer?' · active turn':''):'No computer wizards';
 		this.limitRow.style.display=graph?'flex':'none';
 		if(graph&&document.activeElement!==this.offensiveLimit)this.offensiveLimit.value=String(graph.config.maxOffensiveGoals);
-		if(graph&&document.activeElement!==this.holdLimit)this.holdLimit.value=String(graph.config.maxHoldGoals);
+		this.holdLimit.disabled=graph?.config.maxHoldGoals===null;
+		if(graph&&(this.holdLimit.disabled||document.activeElement!==this.holdLimit))this.holdLimit.value=this.holdLimit.disabled?'unlimited':String(graph.config.maxHoldGoals);
 		const summary=p?AIStrategyView.summary(p):'No living computer-controlled wizard.';
 		if(this.summary.textContent!==summary)this.summary.textContent=summary;
 		if(this.details.open)

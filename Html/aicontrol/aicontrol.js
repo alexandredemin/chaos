@@ -668,7 +668,7 @@ class AIControl
 	chooseNewMainGoal(unit)
 	{
 		// Retarget inside a committed operation instead of returning to the wizard after a kill.
-		if(['graph17','graph173b'].includes(this.getStrategicPlannerName())&&this.getStrategicPlanner().resumeOrder(unit))return this.getCurrentMainGoal(unit);
+		if(['graph17','graph173b','graph174b'].includes(this.getStrategicPlannerName())&&this.getStrategicPlanner().resumeOrder(unit))return this.getCurrentMainGoal(unit);
 		let mainGoal=null;
 		if(unit.player.wizard&&!unit.player.wizard.died)
 		{
@@ -1581,7 +1581,7 @@ class AIControl
     {
         // S1.6 and S1.7 use distinct operation state machines. Do not recover
         // one planner's graph orders as the other planner's committed operation.
-        if(!restoring&&this.strategicPlannerId!==id&&(['graph17','graph173b'].includes(id)||['graph17','graph173b'].includes(this.strategicPlannerId)))
+        if(!restoring&&this.strategicPlannerId!==id&&(['graph17','graph173b','graph174b'].includes(id)||['graph17','graph173b','graph174b'].includes(this.strategicPlannerId)))
             for(const u of this.player?.units||[])if(u&&!u.died)
             {
                 if(this.getOrder(u)?.state?.graphGoalKey)this.setOrder(u,null);

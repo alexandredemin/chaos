@@ -28,7 +28,7 @@ const Entity={getEntitiesAtMap(){return[];}};
 const getUnitAtMap=(x,y,player)=> (player?player.units:all).find(u=>!u.died&&u.mapX===x&&u.mapY===y)||null;
 const context=vm.createContext({console,map,wallsLayer,Entity,players,units:all,getUnitAtMap});
 for(const f of ['aiconfig.js','aiheap.js','aithreat.js','aicellpolicy.js','aipathfinder.js','aiorder.js','aistrategicplanner.js',
-	'aiassemblyplanner.js','aigraphstrategicplanner.js','aistrategicposition.js','aigraph17planner.js','aigraph173bplanner.js','ainavigator.js','aicontrol.js','aiturnplanner.js'])
+	'aiassemblyplanner.js','aigraphstrategicplanner.js','aistrategicposition.js','aigraph17planner.js','aigraph173bplanner.js','aigraph174bplanner.js','ainavigator.js','aicontrol.js','aiturnplanner.js'])
 	vm.runInContext(fs.readFileSync(path.join(root,f),'utf8'),context,{filename:f});
 const cls=x=>vm.runInContext(x,context),AIOrder=cls('AIOrder'),AIControl=cls('AIControl'),Planner=cls('Graph173bStrategicPlanner');
 // Fixed fixture values, with the production hit chance and expected damage formula.
@@ -274,3 +274,62 @@ console.log('AI_GRAPH174A_RETAINED_GARRISON_PASS: reserve 16 from strength 27, h
 	assert.equal(checks.length,1);assert.equal(checks[0].site,'zone:3');assert.equal(checks[0].strength,16);assert(checks[0].safe);
 }
 console.log('AI_GRAPH174A_ROOM_ENTRANCES_PASS: disjoint cells in one hostile room');
+
+// S1.7.4b differs only in the territorial cap; its common portfolios keep the same utility.
+const Unlimited=cls('Graph174bStrategicPlanner');
+{
+	reset(false);const home=unit(friend,3,3,4),a=unit(friend,25,6,8),b=unit(friend,46,6,8),c=unit(friend,65,6,8);
+	const q=new Unlimited(ai);q.lastGraph=graph;q.turn=40;const limited=makePlanner();
+	for(const planner of [q,limited]){rememberHold(planner,2,[a]);rememberHold(planner,3,[b]);}
+	const plansFor=p=>{const {ctx,all}=snapshot(p),hs=all.filter(g=>g.type==='HOLD_ZONE');assert.equal(hs.length,3);return {ctx,result:p.selectPortfolio({mandatory:[],optional:hs},ctx)};};
+	const old=plansFor(limited),expanded=plansFor(q),key=p=>p.goals.map(g=>g.key).sort().join(',');
+	assert.equal(old.ctx.portfolioSearch.visited,7);assert.equal(expanded.ctx.portfolioSearch.visited,8);
+	assert(expanded.result.plans.some(p=>p.goals.length===3&&p.goals.every(g=>g.strength>=g.required)),'third HOLD with two retained rooms is feasible');
+	assert(old.result.plans.every(p=>p.goals.length<=2));
+	for(const p of old.result.plans){const same=expanded.result.plans.find(x=>key(x)===key(p));assert(same&&Math.abs(same.score-p.score)<1e-8,'same score for common portfolios');}
+	const three=expanded.result.plans.find(p=>p.goals.length===3);q.commit17(three,expanded.ctx);
+	assert.equal(q.activeKeys.length,3);assert.equal(new Set([...q.assignments.keys()]).size,q.assignments.size);
+	const state=plain(q.exportState()),restored=new Unlimited(ai);
+	assert.equal(state.config.maxHoldGoals,null);assert.equal(state.version,5);assert(restored.restoreState(state));
+	assert.equal(restored.activeKeys.length,3);assert.equal(restored.assignments.size,q.assignments.size);
+	assert(!limited.restoreState(state));assert(!restored.restoreState(limited.exportState()));
+	// Force unlimited policy even if a stale setting is supplied.
+	assert(restored.restoreState({...state,config:{...state.config,maxHoldGoals:2}}));assert.equal(restored.config.maxHoldGoals,null);
+	assert(restored.withinLimits(three.goals));assert(!limited.withinLimits(three.goals));
+	assert.equal(q.config.maxOffensiveGoals,2);assert.equal(q.config.maxHoldCandidates,4);assert.equal(q.config.maxAssignmentTrials,2048);
+	const ops=['CAPTURE_ZONE','ATTACK_WIZARD','REINFORCE_ZONE'].map(type=>({type}));
+	assert(q.withinLimits(three.goals.concat(ops.slice(0,2))));assert(!q.withinLimits(three.goals.concat(ops)));
+	assert(q.withinLimits(Array.from({length:20},()=>({type:'HOLD_ZONE'}))));
+	// Full planning, including GUARD and the previous 3-HOLD portfolio, must work after reload.
+	restored.plan();assert(restored.defenseReserved.has(home));assert(restored.lastDecision.portfolioSearch.visited>=8);
+	assert(restored.lastDecision.positionPortfolio);assert(!restored.lastDecision.positionPortfolio.truncated);
+	console.log('UNLIMITED_HOLD',old.ctx.portfolioSearch,expanded.ctx.portfolioSearch,'restored',restored.lastDecision.portfolioSearch);
+}
+// CAPTURE can be initiated while two HOLD are kept, then converted to a third HOLD.
+{
+	reset(true);const a=unit(friend,25,6,8),b=unit(friend,46,6,8),strike=unit(friend,60,6,40,false,4),q=new Unlimited(ai);
+	q.lastGraph=graph;q.turn=40;rememberHold(q,2,[a]);rememberHold(q,3,[b]);
+	const {ctx,all}=snapshot(q),h2=all.find(g=>g.key==='zone:2'),h3=all.find(g=>g.key==='zone:3'),cap=all.find(g=>g.type==='CAPTURE_ZONE'&&g.zoneId===4);
+	assert(h2&&h3&&cap);const limited=makePlanner();assert(!limited.withinLimits([h2,h3,cap]));
+	const result=q.selectPortfolio({mandatory:[],optional:[h2,h3,cap]},ctx);
+	const combined=result.plans.find(p=>p.goals.length===3&&p.goals.find(g=>g.key===cap.key)?.op.ready);
+	assert(combined,'ready capture plus two held rooms is considered');q.commit17(combined,ctx);
+	const s=q.goals.get(cap.key);assert(q.isCommitted(s));assert.equal(q.activeKeys.length,3);
+	const restored=new Unlimited(ai);assert(restored.restoreState(plain(q.exportState())));restored.lastGraph=graph;
+	for(const u of restored.members(s.initialGroup)){u.mapX=64;u.mapY=6;}
+	target.died=true;restored.turn++;const {holds,ctx:after}=snapshot(restored);restored.advance(graph,[],new Set(),holds,after.threats);
+	assert.equal(restored.goals.get(cap.key).type,'HOLD_ZONE');assert.equal(restored.activeKeys.length,3);
+	assert(restored.assignments.get(strike)===cap.key);assert(AIOrder.is(ai.getOrder(strike),'hold'));
+	assert.equal(restored.goals.get(cap.key).pinUntil,restored.turn);
+	console.log('UNLIMITED_CAPTURE_PASS: two retained HOLD + ready CAPTURE -> three HOLD');
+}
+// Actual controller switching is clean; no old assignments are recovered across planner IDs.
+{
+	reset(false);const a=unit(friend,45,6,8),old=ai.setStrategicPlanner('graph173b');rememberHold(old,3,[a]);
+	const q=ai.setStrategicPlanner('graph174b');assert(q instanceof Unlimited);assert.equal(q.activeKeys.length,0);assert.equal(ai.getOrder(a),null);
+	rememberHold(q,3,[a]);q.lastGraph=graph;ai.setOrder(a,null);
+	const getGoal=ai.getCurrentMainGoal;ai.getCurrentMainGoal=()=>AIOrder.targetPos(ai.getOrder(a));
+	assert(ai.chooseNewMainGoal(a));assert.equal(ai.getOrder(a).state.graphGoalKey,'zone:3');ai.getCurrentMainGoal=getGoal;
+	const back=ai.setStrategicPlanner('graph173b');assert.equal(back.config.maxHoldGoals,2);assert.equal(back.activeKeys.length,0);assert.equal(ai.getOrder(a),null);
+}
+console.log('AI_GRAPH174B_PASS: unlimited HOLD, unchanged common scores, CAPTURE lifecycle, two operations, save/load, switch');

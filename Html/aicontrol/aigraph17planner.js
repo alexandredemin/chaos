@@ -630,10 +630,10 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 	}
 	selectPortfolio(candidates,ctx)
 	{
-		let best=null,previous=null;const plans=[],old=new Set(this.activeKeys);
+		let best=null,previous=null,visited=0;const plans=[],old=new Set(this.activeKeys),started=Date.now();
 		const same=p=>p.goals.length===old.size&&p.goals.every(g=>old.has(g.key)&&this.goals.get(g.key)?.type===g.type);
 		const visit=(gs,start)=>{
-			let local=null;this.trial(gs,ctx,p=>{if(this.better(p,local))local=p;});
+			visited++;let local=null;this.trial(gs,ctx,p=>{if(this.better(p,local))local=p;});
 			if(local){plans.push(local);if(this.better(local,best))best=local;if(same(local)&&this.better(local,previous))previous=local;}
 			for(let i=start;i<candidates.optional.length;i++)
 			{
@@ -644,6 +644,7 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		visit(candidates.mandatory,0);
 		const redundantRelease=previous&&best&&Math.abs(best.score-previous.score)<1e-8&&best.tie[0]>previous.tie[0]&&this.canReleaseTie(best,previous,ctx);
 		const chosen=previous&&best&&!redundantRelease&&best.score<previous.score+this.config.positionReplacementMargin?previous:best;
+		ctx.portfolioSearch={visited,feasible:plans.length,mandatory:candidates.mandatory.length,optional:candidates.optional.length,elapsedMs:Date.now()-started};
 		return {chosen,plans,best,previous};
 	}
 
@@ -806,13 +807,13 @@ class Graph17StrategicPlanner extends GraphStrategicPlanner
 		{
 			// Mandatory defenders/operations must survive even if a damaged garrison cannot fill a trial.
 			for(const u of available)if(!this.resumeOrder(u))this.fallbackGuard(u);
-			this.lastDecision={turn:this.turn,goals:[],candidates:all,score:0,reason:'no feasible portfolio; preserve orders',wizardDefense:this.wizardDefenseInfo,reserved:[...reserved],available:available.length};return;
+			this.lastDecision={turn:this.turn,goals:[],candidates:all,score:0,reason:'no feasible portfolio; preserve orders',portfolioSearch:ctx.portfolioSearch,wizardDefense:this.wizardDefenseInfo,reserved:[...reserved],available:available.length};return;
 		}
 		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.portfolios(this,plans,chosen,previous,new Set(),ctx.offensiveFeasibility);
 		this.commit17(chosen,ctx);
 		this.lastDecision={turn:this.turn,goals:chosen.goals,candidates:all,score:chosen.score,allocationScore:chosen.score,
 			positionPortfolio:{...chosen.evaluation,trials:ctx.trials,portfolioCount:plans.length,truncated:ctx.truncated,...(ctx.guardForecastRejected?{guardForecastRejected:ctx.guardForecastRejected}:{}),...(ctx.offensiveFeasibility?{offensiveFeasibility:ctx.offensiveFeasibility}:{})},
-			available:available.length,reserved:[...reserved],wizardDefense:this.wizardDefenseInfo,reason:chosen===previous&&chosen!==best?'position persistence':'best positional portfolio'};
+			available:available.length,reserved:[...reserved],portfolioSearch:ctx.portfolioSearch,wizardDefense:this.wizardDefenseInfo,reason:chosen===previous&&chosen!==best?'position persistence':'best positional portfolio'};
 	}
 }
 AIStrategicPlannerRegistry.register('graph17',ai=>new Graph17StrategicPlanner(ai));

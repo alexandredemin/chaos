@@ -97,3 +97,6 @@ const AI_GRAPH_S173B_CONFIG=Object.freeze({
 	holdReinforcementMaxETA:4,
 	routeSupportSlack:2
 });
+
+// S1.7.4b experiment: null is the JSON-safe marker for unlimited HOLD.
+const AI_GRAPH_S174B_CONFIG=Object.freeze({...AI_GRAPH_S173B_CONFIG,maxHoldGoals:null});

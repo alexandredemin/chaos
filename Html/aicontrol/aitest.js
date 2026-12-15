@@ -433,20 +433,22 @@ const AITest = {
             const row=document.createElement('div');row.style.marginTop='10px';row.append('Strategic planner: ');
             if(isIndependent)row.append('Independent AI (not selectable)');
             else if(controller?.setStrategicPlanner)
-                row.appendChild(this.select(AIStrategicPlannerRegistry.list().map(id=>[id,id]),currentId,id=>{
+                row.appendChild(this.select(AIStrategicPlannerRegistry.list().map(id=>[id,id==='graph174b'?'Graph S1.7.4b (Unlimited HOLD)':id]),currentId,id=>{
                     controller.setStrategicPlanner(id);
                     this.updateStatus('strategic planner changed; next AI planning uses '+id,true);
                     this.renderMenu();
                 }));
             else row.append('not available');
             strategy.appendChild(row);
-            const planner=['graph','graph17','graph173b'].includes(currentId)?controller?.getStrategicPlanner?.():null;
+            const planner=['graph','graph17','graph173b','graph174b'].includes(currentId)?controller?.getStrategicPlanner?.():null;
             if(typeof GraphStrategicPlanner!=='undefined'&&planner instanceof GraphStrategicPlanner)
             {
                 const limit=document.createElement('div');limit.style.marginTop='8px';
                 for(const [label,key] of [['Max attack: ','maxOffensiveGoals'],[' Max HOLD: ','maxHoldGoals']])
                 {
-                    limit.append(label);limit.appendChild(this.select([['1','1'],['2','2'],['3','3']],String(planner.config[key]),v=>{
+                    limit.append(label);
+                    if(key==='maxHoldGoals'&&planner.config[key]===null){limit.append('Unlimited');continue;}
+                    limit.appendChild(this.select([['1','1'],['2','2'],['3','3']],String(planner.config[key]),v=>{
                         planner.config[key]=Number(v);delete planner.config.maxActiveGoals;
                         this.updateStatus('Graph '+key+'='+v+' (applies next planning)',true);
                     }));
@@ -469,7 +471,7 @@ const AITest = {
         const visibleMode=options.some(([key])=>key===this.guardOverlayMode)?this.guardOverlayMode:'none';
         overlayRow.appendChild(this.select(options,visibleMode,v=>this.setGuardOverlayMode(v)));
         test.appendChild(overlayRow);
-        if(this.menuCategory!=='strategy'||['graph','graph17','graph173b'].includes(unit.player?.aiControl?.getStrategicPlannerName?.()))
+        if(this.menuCategory!=='strategy'||['graph','graph17','graph173b','graph174b'].includes(unit.player?.aiControl?.getStrategicPlannerName?.()))
         {
             const overlayButtons=document.createElement('div');
             overlayButtons.appendChild(this.button('Refresh overlay',()=>this.refreshGuardOverlay(true)));
@@ -1168,6 +1170,7 @@ const AITest = {
             lines.push('Position S0 '+n(p.current)+' → S1 '+n(p.transition)+' → S2 '+n(p.future),
                 '  transition '+n(p.transitionDelta)+' gain '+n(p.gain)+' combat '+n(p.combatBonus)+' ETA '+n(p.eta)+' discount '+n(p.discount)+' prep '+n(p.prepBonus),
                 '  trials '+p.trials+' portfolios '+p.portfolioCount+(p.truncated?' (bounded search)':''));
+            if(d.portfolioSearch){const s=d.portfolioSearch;lines.push('  search visited '+s.visited+' / '+s.feasible+' feasible | '+s.elapsedMs+' ms | candidates '+s.mandatory+' mandatory + '+s.optional+' optional');}
         }
         for(const g of d.goals||[])
         {

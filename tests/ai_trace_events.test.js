@@ -33,7 +33,22 @@ assert.equal(get('buildGameSave()').savedMap,null);assert.equal(plannerGets,1);g
 	ai.getStrategicPlannerName=()=> 'graph173b';ai.strategicPlanner={exportState:()=>({version:4,goals:[{key:'reinforce:3',reinforceDeadline:12}]})};
 	const defensive=get('buildGameSave()').players[0];assert.equal(defensive.graphS17,null);assert.equal(defensive.graphS1,null);assert.equal(defensive.graphS173b.version,4);
 	assert.equal(get('buildGameSave(true)').players[0].graphS173b.goals[0].reinforceDeadline,12);
+	ai.getStrategicPlannerName=()=> 'graph174b';ai.strategicPlanner={exportState:()=>({version:5,config:{maxHoldGoals:null},goals:[{key:'zone:3'}]})};
+	const unlimited=get('buildGameSave()').players[0];assert.equal(unlimited.graphS173b,null);assert.equal(unlimited.graphS17,null);assert.equal(unlimited.graphS174b.version,5);
+	assert.equal(get('buildGameSave(true)').players[0].graphS174b.config.maxHoldGoals,null);
 	ai.getStrategicPlannerName=oldName;ai.getStrategicPlanner=oldGet;delete ai.strategicPlanner;
+}
+// Real loadFromSave dispatch selects the matching versioned state after units are loaded.
+{
+	const js=fs.readFileSync(path.join(root,'Html','gamescene.js'),'utf8'),start=js.indexOf('    loadFromSave: function(savedGame)'),end=js.indexOf('    loadMapFromSave:',start);
+	assert(start>=0&&end>start);const calls=[];
+	const mock=vm.createContext({playerInd:0,players:[],entities:[],units:[],Player:class {constructor(name){this.name=name;}},PlayerControl:{computer:'computer'},
+		getIndependentFactionIdFromName:()=>null,playerUsesFogOfWar:()=>false,initPlayerFogData(){},
+		setupPlayerAI(p){p.aiControl={setStrategicPlanner(id,restoring){calls.push([p.name,id,restoring]);},getStrategicPlanner(){return {restoreState(data){calls.push([p.name,data.version]);}};}};},
+		Unit:{deserialize(){}},Entity:{deserialize(){}}});
+	const saved={playerInd:0,units:[],entities:[],players:[{name:'a',strategicPlanner:'graph173b',graphS173b:{version:4}},{name:'b',strategicPlanner:'graph174b',graphS174b:{version:5}},{name:'c',strategicPlanner:'graph17',graphS17:{version:3}}]};
+	const scene=vm.runInContext('({'+js.slice(start,end)+'})',mock);scene.loadFromSave(saved);
+	assert.deepEqual(calls,[['a','graph173b',true],['a',4],['b','graph174b',true],['b',5],['c','graph17',true],['c',3]]);
 }
 // Real melee and fire paths: damage/miss is recorded before subsequent callbacks.
 Unit.prototype.atackTo.call(a,1,0,true);assert.equal(b.features.health,3);assert.equal(stepCalls,1);
