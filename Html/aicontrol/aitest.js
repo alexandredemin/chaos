@@ -32,6 +32,7 @@ const AITest = {
 	init()
 	{
 		document.addEventListener('keydown', e => {
+			if(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active)return;
 			const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
 			if(tag === 'input' || tag === 'textarea' || tag === 'select') return;
 			if(e.key !== 'F6' && e.key !== 'F7' && e.key !== 'F8' && e.key !== 'Escape') return;

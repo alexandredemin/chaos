@@ -11,11 +11,14 @@ var GameScene = new Phaser.Class({
 
     preload: function()
     {
-        if(gameSettings.selectedMap !== "random") this.load.tilemapTiledJSON(gameSettings.selectedMap, 'maps/'+gameSettings.selectedMap+'.json');
+        if(gameSettings.selectedMap !== "random"&&!this.cache.tilemap.exists(gameSettings.selectedMap)) this.load.tilemapTiledJSON(gameSettings.selectedMap, 'maps/'+gameSettings.selectedMap+'.json');
     },
   
     create: function (data)
     {
+        if(typeof AITournamentRunner!=='undefined'&&!AITournamentRunner.accepts(data)){this.scene.stop();return;}
+        resetMatchState();
+        this.origDragPointX=this.origDragPointY=null;
         const savedGame = data?.savedState;
 
         if (savedGame && savedGame.savedMap) {
@@ -99,6 +102,7 @@ var GameScene = new Phaser.Class({
         if(gameSettings.showEnemyMoves) for(let ent of entities) if(ent.active)ent.setVisability(true);
 
         window.addEventListener('resize', resize);
+        this.events.once('shutdown',()=>window.removeEventListener('resize',resize));
       
         cam = this.cameras.main;
         resize();
@@ -107,7 +111,8 @@ var GameScene = new Phaser.Class({
           
         GameRunController.attach(this);
         if(typeof AIStrategyMonitor !== 'undefined') AIStrategyMonitor.attach(this);
-        startScene.scene.launch('UIScene');
+        if(AITournamentRunner.active&&AITournamentRunner.options.fast)this.sys.setVisible(false);
+        this.scene.launch('UIScene',data);
     },
 
     update: function() {
@@ -199,7 +204,7 @@ var GameScene = new Phaser.Class({
         for (let y = 0; y < data.height; y++) {
             for (let x = 0; x < data.width; x++) {
                 const tileIndex = data.walls[y][x];
-                if (tileIndex !== null) {
+                if (tileIndex !== null && tileIndex >= 0) {
                     const tile = wallsLayer.putTileAt(tileIndex, x, y);
                     tile.properties = tile.properties || {};
                     tile.properties.collides = true;
@@ -212,7 +217,7 @@ var GameScene = new Phaser.Class({
         for (let y = 0; y < data.height; y++) {
             for (let x = 0; x < data.width; x++) {
                 const tileIndex = data.walls[y][x];
-                if (tileIndex !== null) {
+                if (tileIndex !== null && tileIndex >= 0) {
                     if(WALL_TOP_AUTOTILE_RULES.mapping.hasOwnProperty(tileIndex)){
                         wallsTopLayer.putTileAt(WALL_TOP_AUTOTILE_RULES.mapping[tileIndex], x, y);
                     }
@@ -514,3 +519,26 @@ var GameScene = new Phaser.Class({
     }
 
 });
+// No objects, IDs, event listeners or diagnostic caches from a previous match.
+function resetMatchState()
+{
+	players=[];units=[];entities=[];arrows=[];wallOverlays=[];uiElements=[];
+	playerInd=0;nextUnitId=1;AIMessageBus.nextId=1;
+	selectedUnit=null;pointerBlocked=true;pointerPressed=false;
+	activeInteractionScenario=userInteractionScenario.movement;
+	map=groundLayer=wallsLayer=wallsTopLayer=objectLayer=null;
+	cam=rangeRenderer=placeSelector=book=uiScene=null;
+	buttonEndTurn=buttonAIStep=fireballAnimation=gasAnimation=null;
+	PlaceSelector.scene=null;PlaceSelector.places=[];PlaceSelector.icons=[];
+	for(const key of Object.keys(spellTypes))spellTypes[key]=null;
+	for(const key of Object.keys(atackFeatures))atackFeatures[key]=null;
+	for(const key of Object.keys(abilities))abilities[key].ability=null;
+	AITopologyRuntime.invalidate();
+	ScenarioEvents.clear();ScenarioEvents.setMapMetadata(null);
+	ScenarioEvents.roundIndex=0;ScenarioEvents.sequence=0;ScenarioEvents.activeTurnPlayerInd=null;
+	AITest.clearGuardOverlay();
+	Object.assign(AITest,{debugUnit:null,pickMode:null,draft:null,lastPlan:null,consumePointer:false,liveRefresh:false,
+		guardOverlayMode:'none',guardOverlaySignature:null,pathGoal:null,geometryCache:null});
+	if(AITest.menu)AITest.menu.style.display='none';
+	if(AITest.status)AITest.status.style.display='none';
+}

@@ -41,25 +41,26 @@ function player(name,control='computer'){return {name,control,units:[{}],startTu
 const a=player('a'),b=player('b');
 context.players=[a,b];
 const scene1=scene();
-C.attach(scene1);
-run('startTurn()');assert.equal(C.phase,'turn');assert.deepEqual(events.slice(0,4),['save','roundStart','start a','hideArrows']);
+C.attach(scene1);assert.equal(C.button.style.display,'none');
+run('startTurn()');assert.equal(C.button.style.display,'none');assert.equal(C.phase,'turn');assert.deepEqual(events.slice(0,4),['save','roundStart','start a','hideArrows']);
 assert(events.includes('recover a'));
 const key=(props={})=>{let prevented=false;listeners.get('keydown')({key:'F10',preventDefault(){prevented=true;},...props});return prevented;};
 assert(!key({target:{tagName:'INPUT'}}));assert(!key({ctrlKey:true}));assert(key({repeat:true}));assert.equal(C.state,'RUNNING');
-assert(key());assert.equal(C.state,'PAUSE_REQUESTED');assert(!W.paused);
+assert(key());assert.equal(C.state,'PAUSE_REQUESTED');assert(!W.paused);assert.equal(C.button.style.display,'');assert.match(C.button.textContent,/PAUSE REQUESTED/);
 key();assert.equal(C.state,'RUNNING');key();
 C.scheduleEndTurn();const callback=timers.get(C.endTimer);C.scheduleEndTurn();assert.equal(timers.size,1);
 callback();assert.equal(C.state,'PAUSED');assert.equal(context.playerInd,1);assert(W.paused);assert(context.pointerBlocked);
+assert.equal(C.button.style.display,'');assert.match(C.button.textContent,/PAUSE - resume/);
 assert.equal(scene1.origDragPointX,null);assert(!events.includes('start b'));assert.equal(events.filter(x=>x==='save').length,1);
 const len=events.length;callback();run('startTurn();endTurn();moveEntites()');assert.equal(events.length,len,'no progression while paused');
 W.beginPhase('test');now+=9000;W.check();assert(!W.stallReported);
-W.endPhase();C.button.onclick();assert.equal(C.phase,'turn');assert(!W.paused);assert.equal(events.filter(x=>x==='start b').length,1);assert.equal(events.filter(x=>x==='save').length,2);
+W.endPhase();C.button.onclick();assert.equal(C.button.style.display,'none');assert.equal(C.phase,'turn');assert(!W.paused);assert.equal(events.filter(x=>x==='start b').length,1);assert.equal(events.filter(x=>x==='save').length,2);
 callback();assert.equal(context.playerInd,1,'stale previous-turn timer ignored');
 
 // Completing the last player's turn also completes world entities before pausing.
 context.entities=[{moved:false,makeMove(){world.push('dispatched');}}];
 C.scheduleEndTurn();timers.get(C.endTimer)();assert.equal(C.phase,'world');
-assert(key());assert.equal(C.state,'PAUSE_REQUESTED');assert(!W.paused);
+assert(key());assert.equal(C.state,'PAUSE_REQUESTED');assert(!W.paused);assert.equal(C.button.style.display,'');assert.match(C.button.textContent,/PAUSE REQUESTED/);
 context.entities[0].moved=true;run('moveEntites()');assert.equal(C.state,'PAUSED');assert.equal(context.playerInd,0);assert.equal(context.entities[0].moved,false);
 assert.equal(events.filter(x=>x==='roundStart').length,1);
 key();assert.equal(events.filter(x=>x==='roundStart').length,2);assert.equal(events.filter(x=>x==='start a').length,2);
@@ -112,15 +113,17 @@ context.Phaser={GameObjects:{BitmapText}};context.window={innerWidth:1000,innerH
 context.AIStrategicPlannerRegistry={list:()=>['legacy','graph','graph17','graph173b','graph174b']};
 const ui=read('Html/ui.js');
 run(ui.slice(ui.indexOf('class MenuItem extends'),ui.indexOf('//---------------------------- Scroll class')));
-const PlayersMenu=run('PlayersMenu'),menu=new PlayersMenu({add:{existing(){}}},4);
-menu.resize();menu.show();assert(!menu.plannerItems[0].visible);assert(menu.plannerItems[1].visible);
-menu.items[0].onClick();menu.items[0].onClick();assert(menu.plannerItems[0].visible);
+const PlayersMenu=run('PlayersMenu'),menuScene={add:{existing(){}},developerMode:false},menu=new PlayersMenu(menuScene,4);
+context.AITournamentRunner={active:false,eligible:settings=>settings.filter(p=>p.control).every(p=>p.control==='computer')};
+menu.resize();menu.show();assert(!menu.tournamentItem.visible);assert(menu.width*menu.scale>600);assert(!menu.plannerItems[0].visible);assert(menu.plannerItems[1].visible);
+menuScene.developerMode=true;menu.refreshTournament();assert(!menu.tournamentItem.visible);
+menu.items[0].onClick();menu.items[0].onClick();assert(menu.plannerItems[0].visible);assert(menu.tournamentItem.visible);
 for(let i=0;i<4;i++)menu.plannerItems[0].onClick();
 assert.equal(menu.getPlayerSettings()[0].strategicPlanner,'graph174b');
 menu.items[0].onClick();assert(!menu.plannerItems[0].visible);assert.equal(menu.getPlayerSettings()[0].strategicPlanner,null);
 menu.items[0].onClick();menu.items[0].onClick();assert.equal(menu.getPlayerSettings()[0].strategicPlanner,'graph174b');
 assert(menu.plannerItems[0].x>menu.items[0].x+menu.items[0].width*menu.scale);
-menu.hide();assert(menu.plannerItems.every(i=>!i.visible));menu.show();menu.delete();assert(menu.plannerItems.every(i=>i.destroyed));
+menu.hide();assert(!menu.tournamentItem.visible);assert(menu.plannerItems.every(i=>!i.visible));menu.show();menu.delete();assert(menu.plannerItems.every(i=>i.destroyed));
 // Real new-game setup applies the menu IDs before spell initialization (and before UIScene starts).
 const initStart=gameCode.indexOf('    initNewGame: function()'),initEnd=gameCode.indexOf('    _pickSpreadPositions:',initStart);
 const init=run('({'+gameCode.slice(initStart,initEnd)+'}).initNewGame');

@@ -260,6 +260,7 @@ const AIStrategyMonitor={
 	init()
 	{
 		document.addEventListener('keydown',e=>{
+			if(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active)return;
 			if(e.key==='F9'){e.preventDefault();if(!e.repeat)this.visible?this.close():this.open();return;}
 			if(!this.scene||e.repeat||e.ctrlKey||e.altKey||e.metaKey||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName)||e.target?.isContentEditable)return;
 			// Hidden monitor: do not activate an explicitly disabled overlay.

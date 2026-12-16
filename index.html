@@ -16,6 +16,7 @@
     <script type="text/javascript" src="Html/baseunit.js"></script>
     <script type="text/javascript" src="Html/flowwatchdog.js"></script>
     <script type="text/javascript" src="Html/gameruncontroller.js"></script>
+    <script type="text/javascript" src="Html/aitournamentrunner.js"></script>
     <script type="text/javascript" src="Html/scenarioevents.js"></script>
     <script type="text/javascript" src="Html/mapvisualsystem.js"></script>
     <script type="text/javascript" src="Html/entityfeatures.js"></script>
@@ -255,6 +256,7 @@
 
         function hook(type, original) {
             return function(...args) {
+                if (typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active&&(type==='log'||type==='info'))return;
                 if (forwardConsoleLogs) {
                     try {
                         const msg = args.map(a => {
@@ -784,6 +786,7 @@
 
     function startTurn() {
         if(!GameRunController.beginTurn()) return;
+        if(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.onBoundary())return;
         saveGame();
         if(typeof ScenarioEvents !== 'undefined' && playerInd === 0) ScenarioEvents.beginRound();
         if (players[playerInd].units.length === 0) {
@@ -993,6 +996,7 @@
     }
 
     function saveGame() {
+        if(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active)return;
         localStorage.setItem("savedGame", JSON.stringify(buildGameSave()));
     }
 

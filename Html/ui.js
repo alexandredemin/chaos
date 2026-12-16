@@ -339,9 +339,14 @@ class PlayersMenu extends Menu
 				{text:'player '+(i+1)+' off',value:null}
 			]});
 		items.push({label:'',action:null},{label:'start game',action:()=>scene.startGame()},
-			{label:'return',action:()=>scene.selectMap()});
+			{label:'return',action:()=>scene.selectMap()},
+			{label:'AI Tournament',action:()=>AITournamentRunner.openSetup(scene)});
 		super(scene,items);
 		this.count=count;
+		this.scene=scene;
+		this.size=.9;
+		this.maxWidth=1100;
+		this.tournamentItem=this.items[this.items.length-1];
 		const names={legacy:'Legacy',graph:'S1.6',graph17:'S1.7.3a.1',graph173b:'S1.7.4a',graph174b:'S1.7.4b'};
 		const options=AIStrategicPlannerRegistry.list().map(id=>({text:'AI: '+(names[id]||id),value:id}));
 		this.plannerItems=[];
@@ -361,6 +366,7 @@ class PlayersMenu extends Menu
 		this.items[0].text=this.items[0].options[1].text;
 		this.plannerOffset=this.controlWidth+this.itemHeight*.8;
 		this.width=Math.max(this.width,this.plannerOffset+plannerWidth);
+		this.refreshTournament();
 		this.hide();
 	}
 
@@ -381,6 +387,17 @@ class PlayersMenu extends Menu
 			const visible=this.visible&&control.options[control.optionInd].value===PlayerControl.computer;
 			item.setActive(visible).setVisible(visible);
 		}
+		this.refreshTournament();
+	}
+
+	refreshTournament()
+	{
+		if(!this.tournamentItem)return;
+		const enabled=this.scene.developerMode&&typeof AITournamentRunner!=='undefined'&&AITournamentRunner.eligible(this.getPlayerSettings());
+		const count=this.items.length-(enabled?0:1);
+		this.height=(count+(count-1)*this.space)*this.itemHeight;
+		this.tournamentItem.setActive(!!enabled&&this.visible).setVisible(!!enabled&&this.visible);
+		this.resize();
 	}
 
 	draw()

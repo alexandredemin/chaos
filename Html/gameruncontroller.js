@@ -61,7 +61,7 @@ class GameRunController
 
 	static canToggle()
 	{
-		return this.scene!=null&&(this.state!=='RUNNING'||this.phase==='world'||
+		return !(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active)&&this.scene!=null&&(this.state!=='RUNNING'||this.phase==='world'||
 			(this.phase==='turn'&&players[playerInd]?.control===PlayerControl.computer));
 	}
 
@@ -157,9 +157,9 @@ class GameRunController
 	static refresh()
 	{
 		if(!this.button)return;
-		this.button.style.display = this.canToggle()?'':'none';
+		this.button.style.display = this.state!=='RUNNING'&&this.canToggle()?'':'none';
 		this.button.textContent = this.state==='PAUSED'?'PAUSE - resume (F10)':
-			this.state==='PAUSE_REQUESTED'?'PAUSE REQUESTED - cancel (F10)':'Pause (F10)';
+			this.state==='PAUSE_REQUESTED'?'PAUSE REQUESTED - cancel (F10)':'';
 		this.button.style.background = this.state==='RUNNING'?'#18202a':'#704819';
 		this.button.title = this.state==='PAUSE_REQUESTED'?'Wait for the current turn and world phase to finish':'Pause or resume at a safe turn boundary';
 	}

@@ -1,4 +1,4 @@
-# Текущий срез — T1 Game Control / S1.7.4b frozen baseline
+# Текущий срез — T2 AI Tournament / S1.7.4b frozen baseline
 
 База T1: `chaos(20261216-201820).zip`, HEAD `666ffbb` (S1.7.4b). По ручным наблюдениям S1.6 захватывал зоны без продолжения, общая assembly вызывала обратное движение передовых групп. D014/D015.
 
@@ -20,9 +20,11 @@ T1 (AI-044, INF-D003): GameRunController, Pause/F10 на safe boundary до сл
 
 T1 post-fix (EXP-017): GAS lethal fast path вызывал `this.target.die()` вместо `target.die()`; ошибка старше T1, исправлена без изменения AI/gameplay policy. См. `gas_ability.test.js`.
 
+T2 (AI-045, INF-D004, EXP-018): F2 Developer Mode на странице выбора игроков, AI Tournament для all-computer, 1–500 games, round limit, fast mode, optional paired duels, progress, stop/export JSON/CSV. Новая игра использует GameScene/UIScene; парный старт восстанавливает снимок до первого хода и проверяет его до запуска, меняются только planner assignments. Ошибка/timeout/stall завершает серию и сохраняет результаты, не считается draw. T1 UI: Pause появляется только после F10, ширина PlayersMenu увеличена. 17 Node suites; lifecycle fixtures с production map/save/load и stub Phaser; ручной браузерный smoke открыт.
+
 ## Далее
 
-- T2 Tournament (AI-045) + AI Benchmark (AI-057, equal decks, fixed summon sequence, paired starts; позже fixed army/scripted reinforcements). WIZARDLESS/CLEANUP (AI-047) до массовых сравнений.
+- Проверить T2 в реальных партиях (сначала 2–4 короткие игры). AI Benchmark (AI-057, equal decks, fixed summon sequence; позже fixed army/scripted reinforcements) по отдельному согласованию. Сейчас обычные случайные колоды и выбор заклинаний сохранены; paired starts — часть T2. WIZARDLESS/CLEANUP (AI-047) до массовых сравнений.
 - S1.7.4b — frozen strategic baseline. AI-060 (Adaptive Offensive Operations, в том числе SUPPORT) только отдельный эксперимент после Tournament & Benchmark. Не менять score/лимиты сейчас.
 - Tactical Correctness: actual Web/Glue resource effects vs heuristic route cost; post-action replanning, forced progress и трассировка alternative/root danger.
 - Defensive Tactics: AI-042 slots, AI-050 HOLD/GUARD/INTERCEPT, choke/room-aware defense, WEB value. После этого повторная оценка baseline.

@@ -12,10 +12,10 @@ Web/Glue сейчас проходимы, `slotPenalty` не исключает 
 GUARD может занять все legal adjacent summon cells. Предложение CORE-D007: резерв до2 пригодных клеток с низкой defensive value, emergency override, свободный transit. Выбор legal terrain отдельно от occupancy, evacuation/reassignment при занятости, без гарантии если нет места отойти. Не путать локальный резерв summon cells с S1.6 пакетным threshold GUARD; threshold не гарантирует свободные клетки. Сначала проверить mana/AP/spells/upkeep/canSummonAt. Критерии: full ring, один legal neighbor, wizard move, newly spawned guard, emergency, low mana, без endless retry. Traffic summon yield/retry только при необходимости позже.
 
 ## AI-044 — T1 Game Control (реализовано; ручная проверка открыта)
-Два независимых селектора control/planner до первого хода, кнопка Pause/F10, safe boundary включая world phase, cancel/resume, камера и diagnostics, watchdog и tokenized endTurn. `game_run_control.test.js`; см. ROADMAP, INF-D003.
+Два независимых селектора control/planner до первого хода, F10 (кнопка только pending/paused), safe boundary включая world phase, cancel/resume, камера и diagnostics, watchdog и tokenized endTurn. `game_run_control.test.js`; см. ROADMAP, INF-D003.
 
-## AI-045 — T2 Tournament (запланировано; согласовано, не реализовано)
-После T1; реальный paired benchmark и cleanup, см. ROADMAP. До него нет статистического основания для tuning.
+## AI-045 — T2 Tournament (реализована базовая инфраструктура; браузерная проверка открыта)
+Developer-only F2, all-computer setup, GameScene/UIScene restart, round limit/stop/error, paired starting snapshot + swap planners and validation, progress and CSV/JSON. Fast mode disables action animations and scene rendering, ordinary save untouched; no equal decks/fixed summon order (AI-057 separate). Node fixture EXP-018, real match timings/win rates not measured. До массовых сравнений AI-047.
 
 ## AI-046 — Экспериментальная настройка (отложено до AI-045)
 Baseline Graph vs Legacy, затем контролируемые сравнения config. Не менять одновременно всё и не оптимизировать против конкретного AI. Возможные гипотезы в IDEAS; результаты в EXPERIMENTS.

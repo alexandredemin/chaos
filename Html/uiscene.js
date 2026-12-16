@@ -9,8 +9,9 @@ const UIScene = new Phaser.Class({
         Phaser.Scene.call(this, { key: 'UIScene' });
     },
 
-    create: function ()
+    create: function (data)
     {
+        if(typeof AITournamentRunner!=='undefined'&&!AITournamentRunner.accepts(data)){this.scene.stop();return;}
         uiScene = this;
         this._initTurnTransition();
 
@@ -21,11 +22,13 @@ const UIScene = new Phaser.Class({
         book = new MagicBook(this);
         this.pickupPanel = new PickUpPanel(this);
         this.inventoryPanel = new InventoryPanel(this);
-        startTurn();
+        if(AITournamentRunner.active&&AITournamentRunner.options.fast)this.sys.setVisible(false);
+        if(AITournamentRunner.sceneReady(data))startTurn();
     },
 
     update: function ()
     {
+        if(AITournamentRunner.active){AITournamentRunner.tick();if(AITournamentRunner.options.fast)return;}
         if (this.bottomBar != null) this.bottomBar.tick();
     },
 

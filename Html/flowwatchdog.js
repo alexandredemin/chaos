@@ -136,6 +136,7 @@ class GameFlowWatchdog
 			console.warn('GameFlowWatchdog: unable to save stall snapshot.',error);
 		}
 		console.error('GAME FLOW STALL',snapshot);
+		if(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active)AITournamentRunner.fail('watchdog: '+snapshot.reason,snapshot);
 	}
 
 	static resetAfterBackground(reason='page_visible')
@@ -282,6 +283,14 @@ class AsyncGuard
 			if(source === 'timeout')
 			{
 				GameFlowWatchdog.push('async_timeout',{label:label,data:options.data || null});
+				// A recovered timeout is still an invalid benchmark result.
+				if(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active)
+				{
+					const snapshot=GameFlowWatchdog.buildSnapshot('async_guard_timeout');
+					GameFlowWatchdog.done(waitId,{source:'timeout'});
+					AITournamentRunner.fail('async timeout: '+label,snapshot);
+					return true;
+				}
 
 				if(typeof options.onTimeout === 'function')
 				{
