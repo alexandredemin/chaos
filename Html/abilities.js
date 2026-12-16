@@ -489,7 +489,7 @@ class GasAbility  extends UnitAbility
             }
             else
             {
-                if(killed) this.target.die();
+                if(killed) target.die();
                 this.next();
             }
         }

@@ -18,6 +18,8 @@ S1.7.4b (AI-059, D021, EXP-015): отдельный эксперимент бе�
 
 T1 (AI-044, INF-D003): GameRunController, Pause/F10 на safe boundary до следующего startTurn, включая завершение world phase; свободная камера, read-only inspection (F7 запрещён), watchdog pause/resume, tokenized scheduler, PlayersMenu control/planner. Стратегические алгоритмы, тактический policy и save schema не менялись.
 
+T1 post-fix (EXP-017): GAS lethal fast path вызывал `this.target.die()` вместо `target.die()`; ошибка старше T1, исправлена без изменения AI/gameplay policy. См. `gas_ability.test.js`.
+
 ## Далее
 
 - T2 Tournament (AI-045) + AI Benchmark (AI-057, equal decks, fixed summon sequence, paired starts; позже fixed army/scripted reinforcements). WIZARDLESS/CLEANUP (AI-047) до массовых сравнений.

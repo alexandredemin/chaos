@@ -36,6 +36,8 @@ console.table({captureWizardStrength:AI_GRAPH_S1_CONFIG.captureWizardStrength,
 
 Ожидается 4/12/5/3/15. В F9 следить за Assembly 1, 2…, REGROUPING, Route strength, Required at ready и неизменным составом после первого departure. T1: `node tests/game_run_control.test.js` — production boundary hooks в mock: pending/cancel, pause/resume, world phase, stale timer, empty/victory/human, watchdog pending/paused, observer visibility, camera, PlayersMenu и initNewGame. Ручной Phaser smoke: выбрать разные planners через меню (computer→human→off→computer сохраняет выбор), F10 на computer turn, дождаться PAUSE, проверить drag и F8/F9/snapshot/trace, F7 не выполняется; повторить в showEnemyMoves=false, с fog, при последнем игроке раунда, с continue и human turn. Resume должен начать новый ход один раз; ждать >8s на pause не должно создавать stall. T2: paired states, cleanup, error/draw distinction, normal save untouched. См. ROADMAP.
 
+GAS fast-path regression (EXP-017): `node tests/gas_ability.test.js` — снимок Muddy#15 → Imp#13, lethal fast path, actual Unit/Player roster removal, несколько целей, hit/miss/immune/outside/collateral, AP и ровно один AI callback, animated parity только с mock visual callbacks. При ручной проверке выключить show enemy moves и проверить смертельную GAS attack.
+
 ## Patch workflow
 
 1. Проверить актуальный ZIP, preserve EOL/encoding (Windows CRLF), baseline copy; `git diff --check`. Не включать `.git` и IDE. Для CRLF при проверке whitespace учитывать `core.whitespace=cr-at-eol`.
