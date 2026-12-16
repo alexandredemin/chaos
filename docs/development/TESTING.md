@@ -34,7 +34,7 @@ console.table({captureWizardStrength:AI_GRAPH_S1_CONFIG.captureWizardStrength,
     regroupDistance:AI_GRAPH_S1_CONFIG.regroupDistance});
 ```
 
-Ожидается 4/12/5/3/15. В F9 следить за Assembly 1, 2…, REGROUPING, Route strength, Required at ready и неизменным составом после первого departure. Тесты T1/T2 при реализации: safe pause, resume, cleanup, paired states, error/draw distinction, normal save untouched. См. ROADMAP.
+Ожидается 4/12/5/3/15. В F9 следить за Assembly 1, 2…, REGROUPING, Route strength, Required at ready и неизменным составом после первого departure. T1: `node tests/game_run_control.test.js` — production boundary hooks в mock: pending/cancel, pause/resume, world phase, stale timer, empty/victory/human, watchdog pending/paused, observer visibility, camera, PlayersMenu и initNewGame. Ручной Phaser smoke: выбрать разные planners через меню (computer→human→off→computer сохраняет выбор), F10 на computer turn, дождаться PAUSE, проверить drag и F8/F9/snapshot/trace, F7 не выполняется; повторить в showEnemyMoves=false, с fog, при последнем игроке раунда, с continue и human turn. Resume должен начать новый ход один раз; ждать >8s на pause не должно создавать stall. T2: paired states, cleanup, error/draw distinction, normal save untouched. См. ROADMAP.
 
 ## Patch workflow
 

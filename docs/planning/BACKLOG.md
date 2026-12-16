@@ -11,8 +11,8 @@ Web/Glue сейчас проходимы, `slotPenalty` не исключает 
 ## AI-043 — Summon Slots Reservation (P2, открыта; потенциальная проблема)
 GUARD может занять все legal adjacent summon cells. Предложение CORE-D007: резерв до2 пригодных клеток с низкой defensive value, emergency override, свободный transit. Выбор legal terrain отдельно от occupancy, evacuation/reassignment при занятости, без гарантии если нет места отойти. Не путать локальный резерв summon cells с S1.6 пакетным threshold GUARD; threshold не гарантирует свободные клетки. Сначала проверить mana/AP/spells/upkeep/canSummonAt. Критерии: full ring, один legal neighbor, wizard move, newly spawned guard, emergency, low mana, без endless retry. Traffic summon yield/retry только при необходимости позже.
 
-## AI-044 — T1 Game Control (запланировано; согласовано, не реализовано)
-Селекторы и F10 safe boundary, см. ROADMAP. После S1.5 по рабочему порядку; проверить текущую ветку перед реализацией.
+## AI-044 — T1 Game Control (реализовано; ручная проверка открыта)
+Два независимых селектора control/planner до первого хода, кнопка Pause/F10, safe boundary включая world phase, cancel/resume, камера и diagnostics, watchdog и tokenized endTurn. `game_run_control.test.js`; см. ROADMAP, INF-D003.
 
 ## AI-045 — T2 Tournament (запланировано; согласовано, не реализовано)
 После T1; реальный paired benchmark и cleanup, см. ROADMAP. До него нет статистического основания для tuning.
@@ -30,7 +30,7 @@ D011/D012, EXP-006/007: минимальные назначения pure allocat
 ## AI-049 — Graph S2 Moving Frontier (запланировано; концепция согласована)
 D013: отдельная локальная expansion policy, память контроля, гарнизоны фронта/пустой тыл, захват соседней зоны при достаточной силе и сохранении необходимых защитников, deficit/ETA/incoming reinforcement, contested/recapture. Коэффициенты и детали safe transfer согласовать отдельно. После T1/T2, сравнить с S1/Legacy.
 
-## AI-050 — Тактика HOLD (отложено)
+## AI-050 — Тактика HOLD (после Tactical Correctness / T2)
 Проверить prepareApproach/directionBonus/slot scores, не реагирующий Spider при Imp в двери (EXP-006), WEB control и profile cautious. Не менять тактику до устойчивой стратегии и диагностики компонентов оценки. Не входит в S1.6.
 
 
@@ -64,5 +64,6 @@ D020/EXP-014: только совместные route contacts и minimum garris
 ## AI-059 — S1.7.4b Unlimited Territory Portfolio (реализовано; A/B открыт)
 D021/EXP-015: отдельный `graph174b` без HOLD/CAPTURE cap, 4a сохранён, прочая policy unchanged. `portfolioSearch` visited/feasible/elapsedMs + прежние trials/truncated. Current shortlist=4, existing HOLD remain, assignment limit=2048 per portfolio; no global cap yet. Проверить естественное продвижение, CAPTURE→HOLD, число active rooms, latency и trace size в парных играх. При росте перебора рассмотреть pruning/budget с гарантированным сравнением current portfolio.
 
-## AI-060 — Adaptive Offensive Operations (предложение, не реализовано)
+## AI-060 — Adaptive Offensive Operations (предложение, отложено до AI-045/AI-057)
+S1.7.4b фиксируем без изменения стратегической policy; CONTINUE/SUPPORT/ABORT тестировать отдельным A/B после Tournament & Benchmark.
 Trace 1797280480201: CLEANUP Z4 раунды40–71, assigned30→13, required29.17→59.5, застревание у двери и накопление резервов в HOLD. Переоценивать readiness/progress/ETA, сравнивать CONTINUE/SUPPORT/ABORT без перетасовки старых TF. Отдельно coordinated combat (узкие проходы, скорости members), locked-door accessibility и initiative/score только после A/B; не входят в AI-059.

@@ -1,10 +1,10 @@
-# Текущий срез — S1.7.4b
+# Текущий срез — T1 Game Control / S1.7.4b frozen baseline
 
-База патча: `chaos(20261215-183041).zip`, HEAD `d272c04` (S1.7.4a). По ручным наблюдениям S1.6 захватывал зоны без продолжения, общая assembly вызывала обратное движение передовых групп. D014/D015.
+База T1: `chaos(20261216-201820).zip`, HEAD `666ffbb` (S1.7.4b). По ручным наблюдениям S1.6 захватывал зоны без продолжения, общая assembly вызывала обратное движение передовых групп. D014/D015.
 
 ## Сейчас
 
-Пять planner IDs: `legacy`, `graph` (S1.6, прежний allocator/assembly), `graph17` (S1.7.3a.1, save version3), `graph173b` (S1.7.4a заменяет S1.7.3b, save version4), `graph174b` (S1.7.4b Unlimited HOLD, save version5). Выбор в F9/F8, предыдущая стратегия сохранена. S1.7.1 evaluator + S1.7.2 portfolio transition/future, combat bonuses, one TF per source HOLD, local GUARD groups, coordinated ETA contact, CAPTURE закрепление с reserved slot, CLEANUP, CONTESTED, release loss; no common rally. Default 2+2, кроме `graph174b` (2 operations, unlimited HOLD). См. [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_POSITION](../architecture/AI_POSITION.md), EXP-010. Автоматические тесты Node и mock UI, не полноценная Phaser игра.
+Пять planner IDs: `legacy`, `graph` (S1.6, прежний allocator/assembly), `graph17` (S1.7.3a.1, save version3), `graph173b` (S1.7.4a заменяет S1.7.3b, save version4), `graph174b` (S1.7.4b Unlimited HOLD, save version5). Выбор в PlayersMenu до старта, F9/F8 live switch; предыдущие стратегии сохранены. S1.7.1 evaluator + S1.7.2 portfolio transition/future, combat bonuses, one TF per source HOLD, local GUARD groups, coordinated ETA contact, CAPTURE закрепление с reserved slot, CLEANUP, CONTESTED, release loss; no common rally. Default 2+2, кроме `graph174b` (2 operations, unlimited HOLD). См. [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_POSITION](../architecture/AI_POSITION.md), EXP-010. Автоматические тесты Node и mock UI, не полноценная Phaser игра.
 
 S1.7.3a (AI-054, D016, CORE-D008): Graph17 HOLD balanced без изменения HOLD logic, shared Beam/Macro move history, persistent CONTESTED, ETA-discounted zone threats и timely garrison. 12 Node suites; новая manual Phaser проверка ещё нужна. [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_CORE](../architecture/AI_CORE.md), EXP-011.
 
@@ -16,14 +16,14 @@ S1.7.4a (AI-058, D020, EXP-014): coordinated route contacts, synchronize objecti
 
 S1.7.4b (AI-059, D021, EXP-015): отдельный эксперимент без HOLD/CAPTURE cap, 4a контроль. Добавлена диагностика числа проверенных портфелей и времени перебора. Approximate replay seven states from trace 1797280480201: на раунде25 retained Z2+Z5+Z10 вместо Z5+Z10; в остальных шести решения совпали. Полноценная Phaser игра не запускалась.
 
+T1 (AI-044, INF-D003): GameRunController, Pause/F10 на safe boundary до следующего startTurn, включая завершение world phase; свободная камера, read-only inspection (F7 запрещён), watchdog pause/resume, tokenized scheduler, PlayersMenu control/planner. Стратегические алгоритмы, тактический policy и save schema не менялись.
+
 ## Далее
 
-- AI-058: trace ручной игры 4a vs 3a.1 показал рост наступательной активности, но длительные understrength operations и узкие проходы; подробнее adaptive lifecycle (AI-060 proposal). AI-055: продолжать проверять подкрепления.
-- AI-059: ручное A/B `graph174b` vs `graph173b`, измерить progression/CAPTURE, количество HOLD, `portfolioSearch`, assignment trials/truncated. Не менять score до результата. При заметных задержках — отдельно согласовать pruning/total budget.
-- AI-057: отдельный AI Benchmark (equal decks, fixed summon sequence, Pentagram timing/economy, paired starts; позже fixed army/scripted reinforcements).
+- T2 Tournament (AI-045) + AI Benchmark (AI-057, equal decks, fixed summon sequence, paired starts; позже fixed army/scripted reinforcements). WIZARDLESS/CLEANUP (AI-047) до массовых сравнений.
+- S1.7.4b — frozen strategic baseline. AI-060 (Adaptive Offensive Operations, в том числе SUPPORT) только отдельный эксперимент после Tournament & Benchmark. Не менять score/лимиты сейчас.
+- Tactical Correctness: actual Web/Glue resource effects vs heuristic route cost; post-action replanning, forced progress и трассировка alternative/root danger.
+- Defensive Tactics: AI-042 slots, AI-050 HOLD/GUARD/INTERCEPT, choke/room-aware defense, WEB value. После этого повторная оценка baseline.
+- Specialized Operations без отдельного перехвата управления войсками (RAID/HARASS/INFECTION/AMBUSH); group coordination, S2, headless позже.
 
-- AI-052: ручная проверка `graph17` на реальных картах: CAPTURE→HOLD, совместная атака, потери S1/прибыль S2, удержание рубежей, новые резервы, throughput и `truncated`. Нужны trace новых игровых эпизодов. Калибровка coefficient/ETA только по результатам. Скорость/компактность TF отложены.
-- AI-053: headless cell simulator и tournament после S1.7. Общие WIZARDLESS/CLEANUP (AI-047) до массовых benchmark.
-- Graph S2 Moving Frontier (AI-049, D013), T1/T2 для реального движка и сравнение Legacy/S1.6/S1.7/S2; тактический HOLD, Web/Glue, summon slots и tuning отдельно.
-
-Для нового чата: актуальный архив с docs, trace/snapshot по задаче, [BACKLOG](BACKLOG.md), [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_GRAPH](../architecture/AI_GRAPH.md), [AI_POSITION](../architecture/AI_POSITION.md), [решения](../decisions/AI_GRAPH.md).
+Для нового чата: актуальный архив с docs, trace/snapshot по задаче, [BACKLOG](BACKLOG.md), [ROADMAP](ROADMAP.md), [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_GRAPH](../architecture/AI_GRAPH.md), [AI_POSITION](../architecture/AI_POSITION.md), [решения](../decisions/AI_GRAPH.md).

@@ -123,7 +123,7 @@ class AIControl
 
         if(this.player.units.length === 0)
 		{
-			setTimeout(endTurn,1);
+			GameRunController.scheduleEndTurn();
 			return;
 		}
 		this.traffic.startTurn();
@@ -206,7 +206,7 @@ class AIControl
 			this.pass(true);
 			return;
 		}
-		setTimeout(endTurn,1);
+		GameRunController.scheduleEndTurn();
 	}
 
     step(unit)

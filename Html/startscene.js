@@ -170,27 +170,7 @@ const StartScene = new Phaser.Class({
   
     createPlayersMenu: function(playersCount)
     {
-        const menuItems = [];
-
-        for (let i = 0; i < playersCount; i++) {
-            menuItems.push({
-                label: `player ${i + 1} computer`,
-                action: null,
-                options: [
-                    { text: `player ${i + 1} computer`, value: PlayerControl.computer },
-                    { text: `player ${i + 1} human`, value: PlayerControl.human },
-                    { text: `player ${i + 1} off`, value: null }
-                ]
-            });
-        }
-
-        menuItems.push({ label: "", action: null });
-        menuItems.push({ label: "start game", action: () => startScene.startGame() });
-        menuItems.push({ label: "return", action: () => startScene.selectMap() });
-
-        this.playersMenu = new Menu(this, menuItems);
-        this.playersMenu.items[0].optionInd = 1;
-        this.playersMenu.items[0].text = this.playersMenu.items[0].options[1].text;
+        this.playersMenu = new PlayersMenu(this,playersCount);
 
         this.resize();
         this.playersMenu.show();
@@ -255,7 +235,7 @@ const StartScene = new Phaser.Class({
         const selectedMap = this.mapMenu.items[0].options[this.mapMenu.items[0].optionInd].value;
         gameSettings.selectedMap = selectedMap;
 
-        if (selectedMap === "random") {
+        if (selectedMap === "random" && this.settingsMenu != null) {
             const width = this.settingsMenu.items[5].options[this.settingsMenu.items[5].optionInd].value;
             const height = this.settingsMenu.items[6].options[this.settingsMenu.items[6].optionInd].value;
             gameSettings.randomMapConfig = { width, height };
@@ -276,13 +256,7 @@ const StartScene = new Phaser.Class({
   
     setPalyersSetting: function()
     {
-        playersSettings = [];
-        for(let i=0;i<this.playersMenu.items.length;i++)
-        {
-            let MI = this.playersMenu.items[i];
-            if(MI.options == null) continue;
-            playersSettings.push({control:MI.options[MI.optionInd].value,name:"player "+(i+1)});     
-        }
+        playersSettings = this.playersMenu.getPlayerSettings();
     },
   
     deletePlayersMenu: function()

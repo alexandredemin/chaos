@@ -326,6 +326,87 @@ class Menu
   
 }
 
+// Independent control and AI selectors in each player row.
+class PlayersMenu extends Menu
+{
+	constructor(scene,count)
+	{
+		const items=[];
+		for(let i=0;i<count;i++)
+			items.push({label:'player '+(i+1)+' computer',options:[
+				{text:'player '+(i+1)+' computer',value:PlayerControl.computer},
+				{text:'player '+(i+1)+' human',value:PlayerControl.human},
+				{text:'player '+(i+1)+' off',value:null}
+			]});
+		items.push({label:'',action:null},{label:'start game',action:()=>scene.startGame()},
+			{label:'return',action:()=>scene.selectMap()});
+		super(scene,items);
+		this.count=count;
+		const names={legacy:'Legacy',graph:'S1.6',graph17:'S1.7.3a.1',graph173b:'S1.7.4a',graph174b:'S1.7.4b'};
+		const options=AIStrategicPlannerRegistry.list().map(id=>({text:'AI: '+(names[id]||id),value:id}));
+		this.plannerItems=[];
+		this.controlWidth=0;
+		let plannerWidth=0;
+		for(let i=0;i<count;i++)
+		{
+			const control=this.items[i],planner=new MenuItem(0,0,options[0].text,scene,null,options);
+			planner.optionInd=Math.max(0,options.findIndex(o=>o.value==='legacy'));
+			planner.text=options[planner.optionInd].text;
+			this.plannerItems.push(planner);
+			control.action=()=>this.refreshPlannerVisibility();
+			this.controlWidth=Math.max(this.controlWidth,this.maxOptionWidth(control));
+			plannerWidth=Math.max(plannerWidth,this.maxOptionWidth(planner));
+		}
+		this.items[0].optionInd=1;
+		this.items[0].text=this.items[0].options[1].text;
+		this.plannerOffset=this.controlWidth+this.itemHeight*.8;
+		this.width=Math.max(this.width,this.plannerOffset+plannerWidth);
+		this.hide();
+	}
+
+	maxOptionWidth(item)
+	{
+		let width=0;
+		const text=item.text;
+		for(const option of item.options){item.text=option.text;width=Math.max(width,item.width);}
+		item.text=text;
+		return width;
+	}
+
+	refreshPlannerVisibility()
+	{
+		for(let i=0;i<this.plannerItems.length;i++)
+		{
+			const item=this.plannerItems[i],control=this.items[i];
+			const visible=this.visible&&control.options[control.optionInd].value===PlayerControl.computer;
+			item.setActive(visible).setVisible(visible);
+		}
+	}
+
+	draw()
+	{
+		super.draw();
+		for(let i=0;i<(this.plannerItems?.length||0);i++)
+		{
+			const item=this.plannerItems[i],control=this.items[i];
+			item.setPosition(control.x+this.plannerOffset*this.scale,control.y);
+			item.scale=this.scale;
+		}
+	}
+
+	show(){super.show();if(this.plannerItems)this.refreshPlannerVisibility();}
+	hide(){super.hide();if(this.plannerItems)this.refreshPlannerVisibility();}
+	delete(){super.delete();for(const item of this.plannerItems)item.destroy();}
+
+	getPlayerSettings()
+	{
+		return this.items.slice(0,this.count).map((item,i)=>{
+			const control=item.options[item.optionInd].value,planner=this.plannerItems[i];
+			return {control,name:'player '+(i+1),strategicPlanner:control===PlayerControl.computer?planner.options[planner.optionInd].value:null};
+		});
+	}
+}
+
 //---------------------------- Scroll class ----------------------------
 const ScrollType = { ok: 'ok', yesno: 'yesno'};
 

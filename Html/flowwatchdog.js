@@ -7,6 +7,7 @@ class GameFlowWatchdog
 	static ringSize = 120;
 	static storageKey = 'chaos_game_flow_last_stall';
 	static backgrounded = document.hidden;
+	static paused = false;
 
 	static events = [];
 	static waits = new Map();
@@ -94,9 +95,24 @@ class GameFlowWatchdog
 		this.touch('wait_end',{id:id,label:wait.label,data:data});
 	}
 
+	static setPaused(paused)
+	{
+		this.paused = paused;
+		if(paused)
+		{
+			AsyncGuard.pauseAll();
+			this.push('game_paused');
+		}
+		else if(!document.hidden && !this.backgrounded)
+		{
+			AsyncGuard.resetAll();
+			this.resetAfterBackground('game_resumed');
+		}
+	}
+
 	static check()
 	{
-		if(!this.enabled || this.stallReported || document.hidden || this.backgrounded) return;
+		if(!this.enabled || this.paused || this.stallReported || document.hidden || this.backgrounded) return;
 		const now = Date.now();
 		let stalledWait = null;
 		for(const wait of this.waits.values())
@@ -122,7 +138,7 @@ class GameFlowWatchdog
 		console.error('GAME FLOW STALL',snapshot);
 	}
 
-	static resetAfterBackground()
+	static resetAfterBackground(reason='page_visible')
 	{
 		if(!this.enabled) return;
 		const now = Date.now();
@@ -131,7 +147,7 @@ class GameFlowWatchdog
 		if(this.activePhase != null) this.activePhase.startedAt = now;
 		for(const wait of this.waits.values())
 			wait.startedAt = now;
-		this.push('page_visible',{
+		this.push(reason,{
 			waits:this.waits.size,
 			phase:this.activePhase ? this.activePhase.name : null
 		});
@@ -282,7 +298,7 @@ class AsyncGuard
 
 		const arm = () =>
 		{
-			if(finished || !this.enabled || timeoutMs <= 0) return;
+			if(finished || !this.enabled || GameFlowWatchdog.paused || timeoutMs <= 0) return;
 
 			if(timer != null) clearTimeout(timer);
 
@@ -359,9 +375,12 @@ document.addEventListener('visibilitychange',() =>
 		return;
 	}
 
-	AsyncGuard.resetAll();
-	GameFlowWatchdog.resetAfterBackground();
 	GameFlowWatchdog.backgrounded = false;
+	if(!GameFlowWatchdog.paused)
+	{
+		AsyncGuard.resetAll();
+		GameFlowWatchdog.resetAfterBackground();
+	}
 });
 
 GameFlowWatchdog.setEnabled(GameFlowWatchdog.enabled);

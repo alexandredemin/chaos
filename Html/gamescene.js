@@ -105,6 +105,7 @@ var GameScene = new Phaser.Class({
 
         //this.debug = new DebugOverlay(this);
           
+        GameRunController.attach(this);
         if(typeof AIStrategyMonitor !== 'undefined') AIStrategyMonitor.attach(this);
         startScene.scene.launch('UIScene');
     },
@@ -117,9 +118,10 @@ var GameScene = new Phaser.Class({
 
         if(typeof AITest !== 'undefined' && AITest.liveRefresh) AITest.tick();
         if(typeof AIStrategyMonitor !== 'undefined') AIStrategyMonitor.tick(this);
-        if(pointerBlocked===false && typeof AITest !== 'undefined' && (AITest.pickMode!=null||AITest.consumePointer) && AITest.handlePointer(this,pointer)) return;
+        const canInspect = GameRunController.isPaused() || (!pointerBlocked && players[playerInd]?.control===PlayerControl.human);
+        if(canInspect && typeof AITest !== 'undefined' && (AITest.pickMode!=null||AITest.consumePointer) && AITest.handlePointer(this,pointer)) return;
 
-        if(pointer.isDown && pointerBlocked===false)
+        if(pointer.isDown && canInspect)
         {
             pointer.updateWorldPoint(this.cameras.main);
             let touchX = pointer.worldX;
@@ -145,7 +147,7 @@ var GameScene = new Phaser.Class({
             if(touchUnit == null)
             {
                 const cam = this.cameras.main;
-                if (this.origDragPointX)
+                if (this.origDragPointX != null)
                 {
                     cam.scrollX += this.origDragPointX - pointer.x;
                     cam.scrollY += this.origDragPointY - pointer.y;
@@ -401,6 +403,9 @@ var GameScene = new Phaser.Class({
             units.push(wiz);
             player.control = playersSettings[i].control;
             setupPlayerAI(player);
+            const planner = playersSettings[i].strategicPlanner;
+            if(player.control===PlayerControl.computer && AIStrategicPlannerRegistry.has(planner))
+                player.aiControl.setStrategicPlanner(planner);
             initPlayerFogData(player);
             this.initSpells(wiz);
             posIndex++;

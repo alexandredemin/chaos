@@ -5,7 +5,13 @@ UI:
 - `bottombar.js`: `BottomBar`, `UIButton`, `UIButtonRow`, `SelectedUnitInfoPanel`, обновление доступных действий и характеристик.
 - `magicbook.js`: `MagicBook`, отображение заклинаний, выбор spell.
 - `index.html`: выбор юнита/клетки/сущностей, `selectAdjacentPlaces`, `selectFreeAdjacentPlaces`, `checkLineOfSight`, `selectOnLineOfSight`, `selectPlacesOnLineOfSight`, `computeFOV`, `updateFog`, `checkUnitVisibility`, `canSeeInvisibleUnit`, `resize`. Не менять visibility для обычного человека при debug.
-- Диагностика F6/F7/F8 и F9 — отдельный слой, — см. ниже. Overlay может быть активен при закрытой панели. F10 и Developer Mode F2 — согласованный проект T1/T2, в этой базе не реализованы.
+- Диагностика F6/F7/F8 и F9 — отдельный слой, — см. ниже. Overlay может быть активен при закрытой панели. F10 и кнопка Pause реализованы в T1; Developer Mode F2 — следующий T2.
+
+## T1 — управление игрой
+
+- `PlayersMenu` (ui.js) размещает control и AI selector в одной строке; Legacy default, все пять registry IDs. При human/off AI selector скрыт, выбор восстановится при computer. `playersSettings[].strategicPlanner` устанавливается в GameScene.initNewGame до первого хода; savedGame restore прежний.
+- `GameRunController` (gameruncontroller.js): кнопка вверху по центру для компьютерного хода / world phase; F10 не зависит от F9, не перехватывает текстовый ввод/модификаторы/repeat. RUNNING → PAUSE_REQUESTED → PAUSED до следующего startTurn; повторное нажатие отменяет pending или продолжает. Камера свободна только при паузе (и обычном human input), gameplay pointer остаётся blocked. F8/F9, pick/debug/trace/export доступны; F7 во время pause запрещён. При fast all-computer без fog временно показываются обычные sprites, скрытые из-за showEnemyMoves=false; hidden/invisible не раскрываются, gameplay flags не меняются.
+- Не останавливаем GameScene/UIScene или текущую анимацию; заканчиваем весь ход игрока и world phase при переходе раунда. Кнопка скрывается при победе, удаляется с key handler на shutdown. См. OVERVIEW.
 
 ## Диагностический инструментарий
 

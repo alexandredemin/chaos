@@ -138,7 +138,7 @@ class Player
             }
             else
             {
-                setTimeout(endTurn,1);
+                GameRunController.scheduleEndTurn();
             }
         }
         else{

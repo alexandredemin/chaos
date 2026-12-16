@@ -1353,6 +1353,7 @@ const AITest = {
 
 	executeStep()
 	{
+		if(typeof GameRunController!=='undefined'&&GameRunController.isPaused()){this.updateStatus('cannot step: game is paused');return;}
 		if(typeof pointerBlocked!=='undefined'&&pointerBlocked){this.updateStatus('cannot step: game action is in progress');return;}
 		const plan=this.buildPlan();
 		if(plan.error){console.log(this.formatPlan(plan));this.updateStatus(plan.error,true);return;}
