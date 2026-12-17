@@ -2,6 +2,7 @@
 class AITournamentRunner
 {
 	static active = false;
+	static victoryCondition = 'last_surviving_wizard';
 	static panel = null;
 	static setupPanel = null;
 	static rows = [];
@@ -51,7 +52,7 @@ class AITournamentRunner
 		const fast=this.field(panel,'Fast mode (no action animations)','checkbox',true);
 		const trace=this.field(panel,'Detailed trace (latest game only, up to 32 MiB)','checkbox',false);
 		const note=document.createElement('div');
-		note.textContent='Uses the selected scenario and ordinary game settings. Spell decks and summon choices remain random. Paired mode is for two players only. An engine error stops the series so the results can be inspected.';
+		note.textContent='Victory: last surviving player wizard. Spell decks and summon choices remain random. Paired mode is for two players only. An engine error stops the series so the results can be inspected.';
 		note.style.color='#b9c5d0';panel.appendChild(note);
 		const error=document.createElement('div');error.style.color='#ffad9e';panel.appendChild(error);
 		this.button(panel,'Start tournament',()=>{
@@ -210,9 +211,10 @@ class AITournamentRunner
 	{
 		if(!this.active)return false;
 		if(!this.current?.ready||this.current.finished)return true;
-		const remaining=players.filter(p=>p.units.length>0);
-		if(remaining.length===1){this.complete('completed','last surviving faction',remaining[0]);return true;}
-		if(remaining.length===0){this.complete('draw','no surviving units');return true;}
+		// Tournament measures wizard survival, not cleanup of remaining armies or neutral factions.
+		const remaining=players.filter(p=>!p.isIndependent&&p.wizard&&!p.wizard.died);
+		if(remaining.length===1){this.complete('completed','last surviving wizard',remaining[0]);return true;}
+		if(remaining.length===0){this.complete('draw','no surviving wizards');return true;}
 		if(playerInd===0&&ScenarioEvents.roundIndex>=this.options.maxRounds)
 		{
 			this.complete('draw','round limit');return true;
@@ -256,7 +258,7 @@ class AITournamentRunner
 			else {AITraceRecorder.snapshot?.('tournament '+status);AITraceRecorder.stop(reason);}
 		}
 		const result={number:c.number,pairId:c.pairId,leg:c.leg,initialStateId:c.initialStateId,verifiedInitial:c.verifiedInitial,
-			map:this.settings.selectedMap,seed:c.seed,players:c.players,status,reason,
+			map:this.settings.selectedMap,seed:c.seed,players:c.players,status,reason,victoryCondition:this.victoryCondition,
 			winner:winner?.name??null,winnerPlanner:winner?(winner.isIndependent?'independent':winner.aiControl.getStrategicPlannerName()):null,
 			rounds:c.ready?ScenarioEvents.roundIndex:0,durationMs:Math.round(performance.now()-c.started),
 			...(diagnostic?{diagnostic}:{}),...(stack?{stack}:{})};
@@ -335,13 +337,13 @@ class AITournamentRunner
 	static report()
 	{
 		return {format:'chaos-ai-tournament-v1',startedAt:this.startedAt,exportedAt:new Date().toISOString(),
-			active:this.active,stopReason:this.stopReason,options:this.options,settings:this.settings,playerSettings:this.playerSettings,
+			active:this.active,stopReason:this.stopReason,victoryCondition:this.victoryCondition,options:this.options,settings:this.settings,playerSettings:this.playerSettings,
 			rng:'ordinary unseeded gameplay; paired initial state only',summary:this.summary(),games:this.rows};
 	}
 
 	static csv()
 	{
-		const fields=['number','pairId','leg','initialStateId','verifiedInitial','map','seed','status','reason','winner','winnerPlanner','rounds','durationMs','players'];
+		const fields=['number','pairId','leg','initialStateId','verifiedInitial','map','seed','status','reason','victoryCondition','winner','winnerPlanner','rounds','durationMs','players'];
 		const quote=v=>'"'+String(v??'').replaceAll('"','""')+'"';
 		return [fields.join(','),...this.rows.map(row=>fields.map(k=>quote(k==='players'?JSON.stringify(row.players):row[k])).join(','))].join('\r\n');
 	}

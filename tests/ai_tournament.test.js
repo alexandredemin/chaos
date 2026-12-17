@@ -106,6 +106,21 @@ function tickTransition()
 {
 	const callback=timers.get(R.transition);assert(callback);timers.delete(R.transition);now+=1;callback();
 }
+// Real Player/Unit lifecycle: killing a wizard clears the wizard reference but not the army.
+const Unit=run('Unit'),ratConfig=run("unitConfigs['rat']");
+function addFighter(player)
+{
+	const unit=new Unit(ratConfig,scene,0,0);
+	unit.setPositionFromMap(player.wizard.mapX,player.wizard.mapY);
+	player.addUnit(unit);context.units.push(unit);
+	return unit;
+}
+function killWizard(player)
+{
+	player.wizard.features.health=0;
+	player.wizard.die();
+	assert.equal(player.wizard,null);
+}
 const opts={games:4,maxRounds:2,paired:true,fast:true,trace:false};
 assert(R.validate({...opts,games:3},initialPlayers));assert(R.validate({...opts,maxRounds:0},initialPlayers));
 assert(R.validate(opts,[{...initialPlayers[0],control:'human'},initialPlayers[2]]));
@@ -134,10 +149,13 @@ assert.equal(R.firstDifference(R.canonical(first),R.canonical(data.savedState)),
 assert(launch(data,999),'actual generated-map load/deserialize reproduces initial snapshot');
 assert.equal(R.current.verifiedInitial,true);assert.equal(R.rows[0].verifiedInitial,true);
 assert.equal(S.roundIndex,0);assert.equal(W.waits.size,0);
-const expectedWinner=context.players[1];
-context.players.forEach(p=>{if(p!==expectedWinner)p.units=[];});
+const expectedWinner=context.players[1],loser=context.players[0],remainingFighter=addFighter(loser);
+killWizard(loser);
+assert(loser.units.includes(remainingFighter),'enemy army survives wizard death');
 S.roundIndex=2;context.playerInd=0;run('startTurn()');
-assert.equal(R.rows[1].status,'completed');assert.equal(R.rows[1].winnerPlanner,'graph174b','win precedes round limit');
+assert.equal(R.rows[1].status,'completed');assert.equal(R.rows[1].winnerPlanner,'graph174b','wizard win precedes round limit');
+assert.equal(R.rows[1].winner,expectedWinner.name);assert.equal(R.rows[1].reason,'last surviving wizard');
+assert.equal(R.rows[1].victoryCondition,'last_surviving_wizard');
 tickTransition();assert.equal(data.savedState,undefined);assert(launch(data,67890));assert.equal(R.current.seed,67890);
 R.stop();assert.equal(R.rows[2].status,'stopped');assert.equal(R.rows[2].winner,null);tickTransition();
 assert(!R.active);assert.equal(R.summary().pairedCompleted,1);assert.equal(R.summary().valid,2);assert.equal(R.summary().stopped,1);
@@ -145,6 +163,7 @@ assert.equal(R.summary().planners.graph174b.wins,1);assert.equal(R.summary().pla
 assert.equal(storage.get('savedGame'),'ordinary-save');assert.deepEqual(plain(context.gameSettings),initialSettings);
 assert.deepEqual(plain(context.playersSettings),initialPlayers);assert.equal(context.players.length,0);assert(!listeners.has('error'));
 assert.equal(R.csv().split('\r\n').length,4);assert.equal(R.report().format,'chaos-ai-tournament-v1');
+assert.equal(R.report().victoryCondition,'last_surviving_wizard');assert(R.csv().includes('victoryCondition'));assert(R.csv().includes('last_surviving_wizard'));
 
 // A watchdog stall is an error, never a draw; cancel guards, halt the series, preserve save.
 data=R.start({...opts,paired:false,games:2});
@@ -171,14 +190,41 @@ context.gameSettings.selectedMap='arena';
 data=R.start({...opts,games:2});assert(launch(data,0));R.complete('draw','fixture');tickTransition();
 assert.equal(data.savedState.savedMap,null);assert(launch(data,1));
 assert.equal(R.current.verifiedInitial,true);
-const neutral={name:'neutral',isIndependent:true,units:[{}]};context.players.forEach(p=>p.units=[]);context.players.push(neutral);
-run('startTurn()');assert.equal(R.rows[1].status,'completed');assert.equal(R.rows[1].winnerPlanner,'independent');
-tickTransition();assert.equal(R.summary().independentWins,1);assert.equal(R.summary().planners.legacy.losses,1);
-context.gameSettings.selectedMap='random';
-data=R.start({...opts,paired:false,games:1});assert(launch(data,999));context.players.forEach(p=>p.units=[]);
-run('startTurn()');assert.equal(R.rows[0].status,'draw');assert.equal(R.rows[0].reason,'no surviving units');tickTransition();
+const neutral={name:'neutral',isIndependent:true,units:[{}],wizard:{died:false}};
+context.players.forEach(p=>{if(!p.isIndependent){addFighter(p);killWizard(p);}});context.players.push(neutral);
+run('startTurn()');assert.equal(R.rows[1].status,'draw');assert.equal(R.rows[1].winner,null);
+assert.equal(R.rows[1].reason,'no surviving wizards');assert.equal(R.rows[1].winnerPlanner,null);
+tickTransition();assert.equal(R.summary().independentWins,0);assert.equal(R.summary().draw,2);
 
-// Ordinary save writing is restored outside the tournament.
+// A third competitor must not be eliminated from the match merely because the first wizard dies.
+context.playersSettings=initialPlayers.map(p=>p.control===null?{...p,control:'computer',strategicPlanner:'graph173b'}:p);
+data=R.start({...opts,paired:false,games:1});assert(launch(data,0));
+const [a,b,c]=context.players.filter(p=>!p.isIndependent);
+addFighter(b);killWizard(b);
+a.startTurn=()=>calls.push('three player turn');context.cam={stopFollow(){}};
+run('startTurn()');assert.equal(R.rows.length,0);assert(calls.includes('three player turn'));
+addFighter(c);killWizard(c);context.players.push(neutral);
+C.phase='boundary';context.playerInd=1;run('startTurn()');
+assert.equal(R.rows[0].winner,a.name);assert.equal(R.rows[0].status,'completed');
+assert.equal(R.rows[0].reason,'last surviving wizard');tickTransition();
+
+context.playersSettings=plain(initialPlayers);
+context.gameSettings.selectedMap='random';
+data=R.start({...opts,paired:false,games:1});assert(launch(data,999));
+for(const p of context.players)if(!p.isIndependent)killWizard(p);
+run('startTurn()');assert.equal(R.rows[0].status,'draw');assert.equal(R.rows[0].reason,'no surviving wizards');tickTransition();
+
+// Ordinary game still needs all enemy units gone, not just its wizard. Its save is restored too.
 run('resetMatchState()');scene.generateMap({width:40,height:30,seed:123});scene.initNewGame();
-run('saveGame()');assert.notEqual(storage.get('savedGame'),'ordinary-save');
-console.log('AI_TOURNAMENT_PASS: generated-map save/load parity, paired swaps, safe round boundaries, no autosave, stop/error/timeout, scene generations, result statistics');
+const ordinary=context.players[0],opponent=context.players[1];
+const fighter=addFighter(opponent);killWizard(opponent);
+ordinary.startTurn=()=>calls.push('ordinary game continues');
+context.cam={stopFollow(){}};C.attach(scene);
+const popupCount=calls.filter(x=>x==='victory popup').length;
+run('startTurn()');assert(calls.includes('ordinary game continues'));assert(fighter.player===opponent);
+assert.equal(calls.filter(x=>x==='victory popup').length,popupCount);
+for(const p of context.players)if(p!==ordinary)for(const unit of [...p.units])unit.die();
+C.phase='boundary';context.playerInd=0;run('startTurn()');
+assert.equal(calls.filter(x=>x==='victory popup').length,popupCount+1);
+assert.equal(C.phase,'finished');assert.notEqual(storage.get('savedGame'),'ordinary-save');
+console.log('AI_TOURNAMENT_PASS: generated-map save/load parity, paired swaps, wizard-only victory, surviving armies, neutral exclusion, three-player and ordinary victory, no autosave, stop/error/timeout, scene generations, result statistics');
