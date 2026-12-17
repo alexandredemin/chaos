@@ -13,6 +13,8 @@ class AITournamentRunner
 	static stopReason = null;
 	static lastTraceGame = null;
 	static lastTick = 0;
+	static latestTelemetry = null;
+	static telemetryView = null;
 
 	static copy(value){return JSON.parse(JSON.stringify(value));}
 	static participants(settings){return settings.filter(p=>p.control!=null);}
@@ -51,18 +53,21 @@ class AITournamentRunner
 		paired.disabled=!duel;
 		const fast=this.field(panel,'Fast mode (no action animations)','checkbox',true);
 		const trace=this.field(panel,'Detailed trace (latest game only, up to 32 MiB)','checkbox',false);
+		const telemetry=this.field(panel,'Live tournament telemetry','checkbox',true);
+		const history=this.field(panel,'Include latest game round history in JSON','checkbox',false);
+		telemetry.onchange=()=>{history.disabled=!telemetry.checked;if(!telemetry.checked)history.checked=false;};
 		const note=document.createElement('div');
 		note.textContent='Victory: last surviving player wizard. Spell decks and summon choices remain random. Paired mode is for two players only. An engine error stops the series so the results can be inspected.';
 		note.style.color='#b9c5d0';panel.appendChild(note);
 		const error=document.createElement('div');error.style.color='#ffad9e';panel.appendChild(error);
 		this.button(panel,'Start tournament',()=>{
-			const opts={games:Number(games.value),maxRounds:Number(rounds.value),paired:paired.checked,fast:fast.checked,trace:trace.checked};
+			const opts={games:Number(games.value),maxRounds:Number(rounds.value),paired:paired.checked,fast:fast.checked,trace:trace.checked,telemetry:telemetry.checked,telemetryHistory:telemetry.checked&&history.checked};
 			error.textContent=this.validate(opts,settings)||'';
 			if(error.textContent)return;
 			this.closeSetup();
 			scene.startGame(opts);
 		});
-		this.button(panel,'Return',()=>{this.closeSetup();scene.selectPlayers();});
+		this.button(panel,'Return',()=>{this.closeSetup();scene.showPlayerSettings();});
 		scene.events.once('shutdown',()=>{if(this.setupPanel===panel)this.closeSetup();});
 	}
 
@@ -74,6 +79,10 @@ class AITournamentRunner
 		if(error)throw new Error(error);
 		this.closePanel();
 		this.options=this.copy(options);
+		this.options.telemetry=options.telemetry!==false;
+		this.options.telemetryHistory=this.options.telemetry&&options.telemetryHistory===true;
+		this.latestTelemetry=null;
+		this.lastTick=0;
 		this.settings=this.copy(gameSettings);
 		this.playerSettings=this.copy(playersSettings);
 		this.rows=[];this.current=null;this.initial=null;this.stopReason=null;this.lastTraceGame=null;this.cleanupFailed=false;
@@ -194,6 +203,7 @@ class AITournamentRunner
 				this.lastTraceGame=c.number;
 			}
 			c.ready=true;
+			if(this.options.telemetry)this.collectTelemetry(()=>this.latestTelemetry=c.telemetry=new AITournamentTelemetry(c.number,c.players,players));
 			GameFlowWatchdog.endPhase('tournament_startup');
 			this.refresh();
 			return true;
@@ -211,15 +221,34 @@ class AITournamentRunner
 	{
 		if(!this.active)return false;
 		if(!this.current?.ready||this.current.finished)return true;
+		// playerInd is zero only at initial state or after the full world phase.
+		const fullBoundary=playerInd===0;
+		if(fullBoundary&&this.current.telemetry)this.collectTelemetry(c=>c.telemetry.sample(players,ScenarioEvents.roundIndex));
 		// Tournament measures wizard survival, not cleanup of remaining armies or neutral factions.
 		const remaining=players.filter(p=>!p.isIndependent&&p.wizard&&!p.wizard.died);
-		if(remaining.length===1){this.complete('completed','last surviving wizard',remaining[0]);return true;}
-		if(remaining.length===0){this.complete('draw','no surviving wizards');return true;}
+		if(remaining.length===1){this.complete('completed','last surviving wizard',remaining[0],null,null,fullBoundary);return true;}
+		if(remaining.length===0){this.complete('draw','no surviving wizards',null,null,null,fullBoundary);return true;}
 		if(playerInd===0&&ScenarioEvents.roundIndex>=this.options.maxRounds)
 		{
-			this.complete('draw','round limit');return true;
+			this.complete('draw','round limit',null,null,null,true);return true;
 		}
 		return false;
+	}
+
+	// Telemetry is optional; a collection failure must not change the result of a match.
+	static collectTelemetry(fn)
+	{
+		const c=this.current;
+		try{return fn(c);}
+		catch(error)
+		{
+			c.telemetry?.detach();
+			c.telemetry=null;
+			this.latestTelemetry=null;
+			c.telemetryError=String(error);
+			console.warn('Tournament telemetry failed:',error);
+			return null;
+		}
 	}
 
 	static tick()
@@ -243,11 +272,12 @@ class AITournamentRunner
 	}
 
 	// Snapshot once, invalidate the old turn immediately, and transition outside its callback stack.
-	static complete(status,reason,winner=null,diagnostic=null,stack=null)
+	static complete(status,reason,winner=null,diagnostic=null,stack=null,fullBoundary=false)
 	{
 		const c=this.current;
 		if(!this.active||!c||c.finished)return false;
 		c.finished=true;
+		const telemetry=c.telemetry?this.collectTelemetry(()=>c.telemetry.finish(players,ScenarioEvents.roundIndex,fullBoundary)):null;
 		if(status==='error'||status==='stopped')this.stopReason=reason;
 		GameRunController.finish();
 		for(const guard of Array.from(AsyncGuard.active))guard.cancel();
@@ -261,7 +291,7 @@ class AITournamentRunner
 			map:this.settings.selectedMap,seed:c.seed,players:c.players,status,reason,victoryCondition:this.victoryCondition,
 			winner:winner?.name??null,winnerPlanner:winner?(winner.isIndependent?'independent':winner.aiControl.getStrategicPlannerName()):null,
 			rounds:c.ready?ScenarioEvents.roundIndex:0,durationMs:Math.round(performance.now()-c.started),
-			...(diagnostic?{diagnostic}:{}),...(stack?{stack}:{})};
+			telemetry,...(c.telemetryError?{telemetryError:c.telemetryError}:{}),...(diagnostic?{diagnostic}:{}),...(stack?{stack}:{})};
 		this.rows.push(result);
 		this.refresh();
 		const generation=this.generation;
@@ -301,7 +331,7 @@ class AITournamentRunner
 			playersSettings=this.copy(this.playerSettings);
 			this.initial=null;this.current=null;
 			GameFlowWatchdog.setEnabled(this.watchdogEnabled);
-			this.refresh();
+			this.refresh(true);
 			return;
 		}
 		try{game.scene.start('GameScene',this.prepareGame());}
@@ -338,14 +368,15 @@ class AITournamentRunner
 	{
 		return {format:'chaos-ai-tournament-v1',startedAt:this.startedAt,exportedAt:new Date().toISOString(),
 			active:this.active,stopReason:this.stopReason,victoryCondition:this.victoryCondition,options:this.options,settings:this.settings,playerSettings:this.playerSettings,
-			rng:'ordinary unseeded gameplay; paired initial state only',summary:this.summary(),games:this.rows};
+			rng:'ordinary unseeded gameplay; paired initial state only',summary:this.summary(),games:this.rows,
+			...(this.options.telemetryHistory&&this.latestTelemetry?{latestTelemetry:this.latestTelemetry.history()}:{})};
 	}
 
 	static csv()
 	{
-		const fields=['number','pairId','leg','initialStateId','verifiedInitial','map','seed','status','reason','victoryCondition','winner','winnerPlanner','rounds','durationMs','players'];
+		const fields=['number','pairId','leg','initialStateId','verifiedInitial','map','seed','status','reason','victoryCondition','winner','winnerPlanner','rounds','durationMs','players','telemetry','telemetryError'];
 		const quote=v=>'"'+String(v??'').replaceAll('"','""')+'"';
-		return [fields.join(','),...this.rows.map(row=>fields.map(k=>quote(k==='players'?JSON.stringify(row.players):row[k])).join(','))].join('\r\n');
+		return [fields.join(','),...this.rows.map(row=>fields.map(k=>quote(k==='players'||k==='telemetry'?JSON.stringify(row[k]):row[k])).join(','))].join('\r\n');
 	}
 
 	static download(ext)
@@ -394,6 +425,7 @@ class AITournamentRunner
 	static showProgress()
 	{
 		this.panel=this.makePanel();
+		if(this.options.telemetry)this.panel.style.width='455px';
 		this.heading(this.panel,'AI Tournament');
 		this.progress=document.createElement('div');this.progress.style.whiteSpace='pre-wrap';this.panel.appendChild(this.progress);
 		this.stopButton=this.button(this.panel,'Stop',()=>this.stop());
@@ -404,10 +436,11 @@ class AITournamentRunner
 			if(this.active||this.cleanupFailed)return;
 			this.closePanel();game.scene.start('StartScene',{});
 		});
+		if(this.options.telemetry)this.telemetryView=new AITournamentTelemetryView(this.panel);
 		this.refresh();
 	}
 
-	static refresh()
+	static refresh(forceTelemetry=false)
 	{
 		if(!this.panel)return;
 		const s=this.summary(),c=this.current;
@@ -419,6 +452,8 @@ class AITournamentRunner
 		lines.push('Draw games: '+s.draw+' | Errors: '+s.error+' | Stopped: '+s.stopped);
 		if(s.independentWins)lines.push('Independent wins: '+s.independentWins);
 		if(this.options.paired)lines.push('Verified finished pairs: '+s.pairedCompleted);
+		if(this.active&&c?.ready&&!c.finished)lines.push('Phase: '+(GameRunController.phase==='world'?'world':players[playerInd]?.name||GameRunController.phase));
+		if(c?.telemetryError)lines.push('Telemetry unavailable: '+c.telemetryError);
 		if(this.stopReason)lines.push(this.stopReason);
 		this.progress.textContent=lines.join('\n');
 		this.stopButton.disabled=!this.active||!!this.stopReason||this.rows.length>=this.options.games;
@@ -426,7 +461,13 @@ class AITournamentRunner
 		this.traceButton.style.display=this.options.trace?'':'none';
 		this.traceButton.disabled=!this.lastTraceGame||!AITraceRecorder.records.length;
 		this.traceButton.textContent=this.lastTraceGame?'Export trace (game '+this.lastTraceGame+')':'Export latest trace';
+		try{this.telemetryView?.render(this.latestTelemetry,this.active&&!!c?.ready&&!c.finished&&c.telemetry===this.latestTelemetry,forceTelemetry);}
+		catch(error)
+		{
+			console.warn('Tournament telemetry view failed:',error);
+			this.telemetryView.root.remove();this.telemetryView=null;
+		}
 	}
 
-	static closePanel(){this.panel?.remove();this.panel=null;}
+	static closePanel(){this.panel?.remove();this.panel=null;this.telemetryView=null;}
 }

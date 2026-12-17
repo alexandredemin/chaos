@@ -334,6 +334,7 @@ class FireAbility extends UnitAbility
                 this.target.features.health--;
                 if(this.target.features.health <= 0) killed = true;
             }
+            if(typeof ScenarioEvents!=='undefined')ScenarioEvents.emit('combat_resolved',{unit:this.unit,target:this.target,method:'fire',damaged,killed});
             if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this.unit,this.target,'fire',damaged,killed);
             if(gameSettings.showEnemyMoves == true || this.unit.player.control === PlayerControl.human)
             {
@@ -477,6 +478,7 @@ class GasAbility  extends UnitAbility
                 target.features.health--;
                 if(target.features.health <= 0) killed = true;
             }
+            if(typeof ScenarioEvents!=='undefined')ScenarioEvents.emit('combat_resolved',{unit:this.unit,target:target,method:'gas',damaged,killed});
             if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this.unit,target,'gas',damaged,killed);
             if(gameSettings.showEnemyMoves == true || this.unit.player.control === PlayerControl.human)
             {
@@ -671,6 +673,7 @@ class JumpAbility extends UnitAbility
                 this.target.features.health--;
                 if(this.target.features.health <= 0) killed = true;
             }
+            if(typeof ScenarioEvents!=='undefined')ScenarioEvents.emit('combat_resolved',{unit:this.unit,target:this.target,method:'jump',damaged,killed});
             if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this.unit,this.target,'jump',damaged,killed);
             if(gameSettings.showEnemyMoves == true || this.unit.player.control === PlayerControl.human)
             {

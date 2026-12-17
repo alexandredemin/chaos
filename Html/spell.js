@@ -201,6 +201,7 @@ class SummonSpell extends Spell
                 unit.setPositionFromMap(this.placeX, this.placeY);
                 this.wizard.player.addUnit(unit);
                 units.push(unit);
+                if(typeof ScenarioEvents!=='undefined')ScenarioEvents.emit('unit_summoned',{unit,player:unit.player,wizard:this.wizard});
                 if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','unit_summoned',()=>({wizardId:this.wizard.id,unit:AITraceRecorder.unit(unit)}));
                 unit.updateVisability();
                 unit.beforeEntityStepIn(this.placeX, this.placeY);

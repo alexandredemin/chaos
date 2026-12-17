@@ -542,6 +542,7 @@ class Unit extends BaseUnit
                 if(enemyUnit.features.health <= 0) killed = true;
             }
         }
+        if(typeof ScenarioEvents!=='undefined')ScenarioEvents.emit('combat_resolved',{unit:this,target:enemyUnit,method:'attack',damaged,killed});
         if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.combat(this,enemyUnit,'attack',damaged,killed);
         if(gameSettings.showEnemyMoves == true || this.player.control === PlayerControl.human)
         {

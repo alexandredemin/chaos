@@ -4,6 +4,7 @@ const StartScene = new Phaser.Class({
   
     startMenu: null,
     playersMenu: null,
+    playerSettingsMenu: null,
     mapMenu: null,
     settingsMenu: null,
   
@@ -18,7 +19,7 @@ const StartScene = new Phaser.Class({
     {
         startScene = this;
         this.developerMode = false;
-        this.playersMenu = this.mapMenu = this.settingsMenu = null;
+        this.playersMenu = this.playerSettingsMenu = this.mapMenu = this.settingsMenu = null;
         const onResize=()=>this.resize();
         const onKey=e=>{
             if(e.key!=='F2'||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||
@@ -26,7 +27,7 @@ const StartScene = new Phaser.Class({
             e.preventDefault();
             if(e.repeat||AITournamentRunner.setupPanel)return;
             this.developerMode=!this.developerMode;
-            this.playersMenu?.refreshTournament();
+            this.playerSettingsMenu?.refreshTournament();
         };
         document.addEventListener('keydown',onKey);
         this.events.once('shutdown',()=>{
@@ -240,6 +241,16 @@ const StartScene = new Phaser.Class({
             });
     },
       
+    showPlayerSettings: function()
+    {
+        if(!this.playersMenu)return;
+        this.hideAllMenu();
+        this.playerSettingsMenu?.delete();
+        this.playerSettingsMenu = new PlayerSettingsMenu(this,this.playersMenu);
+        this.resize();
+        this.playerSettingsMenu.show();
+    },
+
     startGame: function(tournamentOptions=null)
     {
         this.setPalyersSetting();
@@ -278,6 +289,8 @@ const StartScene = new Phaser.Class({
   
     deletePlayersMenu: function()
     {
+        this.playerSettingsMenu?.delete();
+        this.playerSettingsMenu = null;
         if(this.playersMenu!=null)
         {
             this.playersMenu.delete();
@@ -302,6 +315,7 @@ const StartScene = new Phaser.Class({
   
     hideAllMenu: function()
     {
+        this.playerSettingsMenu?.hide();
         if(this.playersMenu!=null)
         {
             this.playersMenu.hide();
@@ -321,6 +335,7 @@ const StartScene = new Phaser.Class({
         game.scale.resize(window.innerWidth, window.innerHeight);
         if(this.startMenu!=null)this.startMenu.resize();
         if(this.playersMenu!=null)this.playersMenu.resize();
+        if(this.playerSettingsMenu!=null)this.playerSettingsMenu.resize();
         if(this.mapMenu!=null)this.mapMenu.resize();
         if(this.settingsMenu!=null)this.settingsMenu.resize();
     },

@@ -124,6 +124,7 @@ const AITraceRecorder={
 	},
 	onEvent(e)
 	{
+		if(e.type==='combat_resolved'||e.type==='unit_summoned')return; // Explicit trace records already cover these facts.
 		if(this.enabled('events'))this.append('game_event',()=>{
 			const entity=e.entity||e.door||e.container||e.sourceEntity;
 			return {event:e.type,eventSequence:e.sequence,eventTime:e.timestamp,player:this.player(e.player||e.unit?.player),

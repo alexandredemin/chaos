@@ -11,7 +11,7 @@ function runCase(showEnemyMoves,targets)
 		BaseUnit:class{},Entity:{getEntityAtMap(){return null;}},
 		gameSettings:{showEnemyMoves},pointerBlocked:false,hideArrows(){},
 		cam:{startFollow(){},stopFollow(){}},setInteractionScenario(){},userInteractionScenario:{movement:0},
-		ScenarioEvents:{emit(type,data){if(type==='unit_died')events.push(['death',data.unit.id]);}},
+		ScenarioEvents:{emit(type,data){if(type==='unit_died')events.push(['death',data.unit.id]);if(type==='combat_resolved')events.push(['combat',data.method,data.target.id,data.damaged,data.killed]);}},
 		AITraceRecorder:{enabled:()=>true,combat(a,t,method,damaged,killed){events.push([method,t.id,damaged,killed]);},
 			record(channel,type){events.push([type]);}},
 		gasAnimation:{playAt(unit,cb){cb.onCallback();}},
@@ -68,6 +68,7 @@ function runCase(showEnemyMoves,targets)
 		assert.equal(events.filter(e=>e[0]==='death'&&e[1]===t.id).length,killed?1:0);
 	}
 	const attempts=events.filter(e=>e[0]==='gas');
+	assert.deepEqual(events.filter(e=>e[0]==='combat').map(e=>e.slice(1)),attempts,'generic combat facts match committed attack attempts');
 	assert.equal(animations,showEnemyMoves?attempts.length:0);
 	assert.equal(events.filter(e=>e[0]==='ability_started').length,1);
 	assert.equal(events.filter(e=>e[0]==='ability_ended').length,1);

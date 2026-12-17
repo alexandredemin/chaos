@@ -59,7 +59,7 @@ const html=read('index.html');
 run(html.slice(html.indexOf('    function clone('),html.indexOf('    function shouldShowActionAnimation(')));
 run(html.slice(html.indexOf('    function buildGameSave('),html.indexOf('    function resize()')));
 run(html.slice(html.indexOf('    function startTurn()'),html.indexOf('    function resetInteractionScenario()')));
-for(const f of ['configs','autotilerules','scenarioevents','mapvisualsystem','entityfeatures','baseunit','unit','player','entity','item','flowwatchdog','gameruncontroller','gamescene','aitournamentrunner',
+for(const f of ['configs','autotilerules','scenarioevents','mapvisualsystem','entityfeatures','baseunit','unit','player','entity','item','flowwatchdog','gameruncontroller','gamescene','aicontrol/aithreat','aitournamenttelemetry','aitournamentrunner',
 	'mapgeneration/mapgenerationconfig','maptemplates/skirmish_arena','mapgeneration/zonegraph','mapgeneration/dungeongenerator','mapgeneration/mapautotiler','mapgeneration/mapcontentgenerator','mapgenerator'])run(read('Html/'+f+'.js'));
 const R=run('AITournamentRunner'),W=run('GameFlowWatchdog'),C=run('GameRunController'),S=run('ScenarioEvents'),G=run('GameScene');
 const initialPlayers=plain(context.playersSettings),initialSettings=plain(context.gameSettings);
@@ -121,14 +121,24 @@ function killWizard(player)
 	player.wizard.die();
 	assert.equal(player.wizard,null);
 }
-const opts={games:4,maxRounds:2,paired:true,fast:true,trace:false};
+const opts={games:4,maxRounds:2,paired:true,fast:true,trace:false,telemetry:true,telemetryHistory:true};
 assert(R.validate({...opts,games:3},initialPlayers));assert(R.validate({...opts,maxRounds:0},initialPlayers));
 assert(R.validate(opts,[{...initialPlayers[0],control:'human'},initialPlayers[2]]));
 assert.equal(R.validate(opts,initialPlayers),null);
+// Setup is developer-only and Return goes back to the planner/settings page.
+const navigation=[];
+const menuScene={developerMode:false,playersMenu:{getPlayerSettings:()=>initialPlayers},
+	hideAllMenu(){navigation.push('hide');},showPlayerSettings(){navigation.push('settings');},events:{once(){}}};
+R.openSetup(menuScene);assert.equal(R.setupPanel,null);
+menuScene.developerMode=true;R.openSetup(menuScene);assert(R.setupPanel);
+R.setupPanel.children.find(el=>el.textContent==='Return').onclick();
+assert.equal(R.setupPanel,null);assert.deepEqual(navigation,['hide','settings']);
 data=R.start(opts);
 assert.equal(context.gameSettings.showEnemyMoves,false);assert.equal(context.gameSettings.rules,'standard');
 assert.equal(W.activePhase.name,'tournament_startup');assert.equal(R.accepts(data),true);
 assert(launch(data,12345));assert.equal(S.roundIndex,0);
+assert.equal(R.current.telemetry.points.length,1);assert.equal(R.current.telemetry.points[0].round,0);
+assert(R.current.telemetry.points[0].players.every(p=>p.aliveCount===0&&p.wizardHP>0));
 const first=plain(R.initial.save);assert(first.entities.length>0&&first.savedMap.metadata.seed===12345);
 assert(first.units.some(u=>u.configName==='wizard'));assert.equal(R.initial.save.playerInd,0);
 assert.deepEqual(plain(R.current.players.map(p=>p.planner)),['graph174b','legacy']);
@@ -140,6 +150,23 @@ context.players[0].startTurn=()=>calls.push('player turn');
 context.players[1].startTurn=()=>calls.push('player turn');
 context.cam={stopFollow(){}};
 run('startTurn()');assert.equal(S.roundIndex,1);assert(calls.includes('player turn'));
+// Actual round boundary occurs after the entity/world phase. A death within that phase
+// must be counted in the same round even when trace is off.
+const fighter1=addFighter(context.players[0]),fighter2=addFighter(context.players[1]);
+S.emit('unit_summoned',{unit:fighter1,player:context.players[0]});
+S.emit('combat_resolved',{unit:fighter1,target:fighter2,method:'attack',damaged:false,killed:false});
+const telemetry1=R.current.telemetry;
+const cost=run("AICombatValue.unitValue({config:unitConfigs.rat,features:unitConfigs.rat.features})");
+assert.equal(telemetry1.lastAttackRound,1);
+context.entities=[{moved:false,setVisability(){},makeMove(){fighter2.features.health=0;fighter2.die();this.moved=true;run('moveEntites()');}}];
+C.phase='turn';context.playerInd=context.players.length-1;
+run('endTurn()');
+assert.equal(S.roundIndex,2);assert.equal(telemetry1.points.length,2);
+assert.equal(telemetry1.points[1].players[1].lostCount,1);
+assert.equal(telemetry1.points[1].players[1].lostStrength,cost);
+assert.equal(telemetry1.points[1].players[0].aliveStrength,cost);
+assert.equal(telemetry1.points[1].players[0].summonedCount,1);
+assert.equal(telemetry1.points[1].lastLossRound,1);
 C.phase='boundary';context.playerInd=0;S.roundIndex=2;
 run('startTurn()');assert.equal(R.rows[0].status,'draw');assert.equal(R.rows[0].rounds,2);assert.equal(S.roundIndex,2,'no extra round');
 const prev=data;assert.equal(R.complete('completed','duplicate'),false);
@@ -149,6 +176,7 @@ assert.equal(R.firstDifference(R.canonical(first),R.canonical(data.savedState)),
 assert(launch(data,999),'actual generated-map load/deserialize reproduces initial snapshot');
 assert.equal(R.current.verifiedInitial,true);assert.equal(R.rows[0].verifiedInitial,true);
 assert.equal(S.roundIndex,0);assert.equal(W.waits.size,0);
+assert.notEqual(R.current.telemetry,telemetry1);assert.equal(telemetry1.unsubscribe.length,0);assert.equal(R.current.telemetry.points.length,1);
 const expectedWinner=context.players[1],loser=context.players[0],remainingFighter=addFighter(loser);
 killWizard(loser);
 assert(loser.units.includes(remainingFighter),'enemy army survives wizard death');
@@ -156,13 +184,16 @@ S.roundIndex=2;context.playerInd=0;run('startTurn()');
 assert.equal(R.rows[1].status,'completed');assert.equal(R.rows[1].winnerPlanner,'graph174b','wizard win precedes round limit');
 assert.equal(R.rows[1].winner,expectedWinner.name);assert.equal(R.rows[1].reason,'last surviving wizard');
 assert.equal(R.rows[1].victoryCondition,'last_surviving_wizard');
+assert.equal(R.rows[1].telemetry.players[0].wizardHP,0);
+assert.equal(R.rows[1].telemetry.players[0].lostCount,0,'wizard excluded from creature losses');
+assert.equal(R.rows[1].telemetry.players[0].aliveCount,1);
 tickTransition();assert.equal(data.savedState,undefined);assert(launch(data,67890));assert.equal(R.current.seed,67890);
 R.stop();assert.equal(R.rows[2].status,'stopped');assert.equal(R.rows[2].winner,null);tickTransition();
 assert(!R.active);assert.equal(R.summary().pairedCompleted,1);assert.equal(R.summary().valid,2);assert.equal(R.summary().stopped,1);
 assert.equal(R.summary().planners.graph174b.wins,1);assert.equal(R.summary().planners.legacy.losses,1);
 assert.equal(storage.get('savedGame'),'ordinary-save');assert.deepEqual(plain(context.gameSettings),initialSettings);
 assert.deepEqual(plain(context.playersSettings),initialPlayers);assert.equal(context.players.length,0);assert(!listeners.has('error'));
-assert.equal(R.csv().split('\r\n').length,4);assert.equal(R.report().format,'chaos-ai-tournament-v1');
+assert.equal(R.csv().split('\r\n').length,4);assert(R.csv().includes('telemetry'));assert.equal(R.report().latestTelemetry.game,3);assert.equal(R.report().format,'chaos-ai-tournament-v1');
 assert.equal(R.report().victoryCondition,'last_surviving_wizard');assert(R.csv().includes('victoryCondition'));assert(R.csv().includes('last_surviving_wizard'));
 
 // A watchdog stall is an error, never a draw; cancel guards, halt the series, preserve save.
@@ -206,13 +237,19 @@ run('startTurn()');assert.equal(R.rows.length,0);assert(calls.includes('three pl
 addFighter(c);killWizard(c);context.players.push(neutral);
 C.phase='boundary';context.playerInd=1;run('startTurn()');
 assert.equal(R.rows[0].winner,a.name);assert.equal(R.rows[0].status,'completed');
-assert.equal(R.rows[0].reason,'last surviving wizard');tickTransition();
+assert.equal(R.rows[0].reason,'last surviving wizard');assert.equal(R.rows[0].telemetry.partialRound,true);assert.equal(R.rows[0].telemetry.finalRound,1);assert.equal(R.rows[0].telemetry.completedRound,0);tickTransition();
 
 context.playersSettings=plain(initialPlayers);
 context.gameSettings.selectedMap='random';
 data=R.start({...opts,paired:false,games:1});assert(launch(data,999));
 for(const p of context.players)if(!p.isIndependent)killWizard(p);
 run('startTurn()');assert.equal(R.rows[0].status,'draw');assert.equal(R.rows[0].reason,'no surviving wizards');tickTransition();
+
+// Telemetry can be disabled completely for performance comparisons.
+data=R.start({...opts,paired:false,games:1,telemetry:false});assert(launch(data,111));
+assert.equal(R.current.telemetry,undefined);assert.equal(R.latestTelemetry,null);
+assert(!S.listeners.has('unit_died'));assert(!S.listeners.has('combat_resolved'));assert(!S.listeners.has('unit_summoned'));
+R.stop();tickTransition();assert.equal(R.rows[0].telemetry,null);assert(!('latestTelemetry' in R.report()));
 
 // Ordinary game still needs all enemy units gone, not just its wizard. Its save is restored too.
 run('resetMatchState()');scene.generateMap({width:40,height:30,seed:123});scene.initNewGame();

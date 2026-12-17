@@ -113,17 +113,48 @@ context.Phaser={GameObjects:{BitmapText}};context.window={innerWidth:1000,innerH
 context.AIStrategicPlannerRegistry={list:()=>['legacy','graph','graph17','graph173b','graph174b']};
 const ui=read('Html/ui.js');
 run(ui.slice(ui.indexOf('class MenuItem extends'),ui.indexOf('//---------------------------- Scroll class')));
-const PlayersMenu=run('PlayersMenu'),menuScene={add:{existing(){}},developerMode:false},menu=new PlayersMenu(menuScene,4);
-context.AITournamentRunner={active:false,eligible:settings=>settings.filter(p=>p.control).every(p=>p.control==='computer')};
-menu.resize();menu.show();assert(!menu.tournamentItem.visible);assert(menu.width*menu.scale>600);assert(!menu.plannerItems[0].visible);assert(menu.plannerItems[1].visible);
-menuScene.developerMode=true;menu.refreshTournament();assert(!menu.tournamentItem.visible);
-menu.items[0].onClick();menu.items[0].onClick();assert(menu.plannerItems[0].visible);assert(menu.tournamentItem.visible);
-for(let i=0;i<4;i++)menu.plannerItems[0].onClick();
+const PlayersMenu=run('PlayersMenu'),PlayerSettingsMenu=run('PlayerSettingsMenu');
+const menuActions=[],menuScene={add:{existing(){}},developerMode:false,showPlayerSettings(){menuActions.push('settings');},startGame(){menuActions.push('start');},selectPlayers(){menuActions.push('players');}};
+const menu=new PlayersMenu(menuScene,4);
+context.AITournamentRunner={active:false,eligible:settings=>settings.filter(p=>p.control).length>=2&&settings.filter(p=>p.control).every(p=>p.control==='computer'),
+	openSetup(){menuActions.push('tournament');}};
+menu.resize();menu.show();assert(menu.width*menu.scale<=600);assert.equal(menu.size,.75);
+assert(!menu.items.some(i=>i.text==='AI Tournament'));assert(!menu.items.some(i=>i.text.startsWith('AI:')));
+menu.items.find(i=>i.text==='player settings').onClick();assert.equal(menuActions.pop(),'settings');
+menu.items.find(i=>i.text==='start game').onClick();assert.equal(menuActions.pop(),'start');
+menu.items[3].onClick();menu.items[3].onClick(); // off
+menu.hide();
+let pm=new PlayerSettingsMenu(menuScene,menu);pm.show();
+assert(!pm.tournamentItem.visible);assert(pm.items.some(i=>i.text==='player 1 human'));assert(!pm.items.some(i=>i.text.startsWith('player 4')));
+menuScene.developerMode=true;pm.refreshTournament();assert(!pm.tournamentItem.visible);
+pm.items.find(i=>i.text==='player 2 Legacy').onClick();assert.equal(menu.getPlayerSettings()[1].strategicPlanner,'graph');
+pm.items.find(i=>i.text==='return').onClick();assert.equal(menuActions.pop(),'players');pm.delete();
+menu.show();menu.items[0].onClick();menu.items[0].onClick(); // human -> off -> computer
+menu.hide();pm=new PlayerSettingsMenu(menuScene,menu);pm.show();assert(pm.tournamentItem.visible);
+assert.equal(pm.items.find(i=>i.text.startsWith('player 2')).text,'player 2 S1.6');
+for(let i=0;i<4;i++)pm.items.find(item=>item.text.startsWith('player 1 ')).onClick();
 assert.equal(menu.getPlayerSettings()[0].strategicPlanner,'graph174b');
-menu.items[0].onClick();assert(!menu.plannerItems[0].visible);assert.equal(menu.getPlayerSettings()[0].strategicPlanner,null);
+pm.tournamentItem.onClick();assert.equal(menuActions.pop(),'tournament');pm.items.find(i=>i.text==='start game').onClick();assert.equal(menuActions.pop(),'start');
+menuScene.developerMode=false;pm.refreshTournament();assert(!pm.tournamentItem.visible);
+pm.hide();assert(pm.items.every(i=>!i.visible));pm.delete();assert(pm.items.every(i=>i.destroyed));
+menu.show();menu.items[0].onClick();assert.equal(menu.getPlayerSettings()[0].strategicPlanner,null);
 menu.items[0].onClick();menu.items[0].onClick();assert.equal(menu.getPlayerSettings()[0].strategicPlanner,'graph174b');
-assert(menu.plannerItems[0].x>menu.items[0].x+menu.items[0].width*menu.scale);
-menu.hide();assert(!menu.tournamentItem.visible);assert(menu.plannerItems.every(i=>!i.visible));menu.show();menu.delete();assert(menu.plannerItems.every(i=>i.destroyed));
+menu.delete();assert(menu.items.every(i=>i.destroyed));
+// Actual StartScene page lifecycle: back restores the original menu and player slots.
+context.Phaser.Class=function(o){return o;};context.Phaser.Scene=function(){};
+run(read('Html/startscene.js'));const startScene=run('StartScene');
+context.game={scale:{resize(){}}};
+const startMenuScene=Object.assign({},startScene,{add:{existing(){}}});
+startMenuScene.playersMenu=new PlayersMenu(startMenuScene,2);startMenuScene.playersMenu.show();
+startMenuScene.showPlayerSettings();const previousSettings=startMenuScene.playerSettingsMenu;
+assert(previousSettings.visible&&!startMenuScene.playersMenu.visible);
+previousSettings.items.find(i=>i.text==='player 2 Legacy').onClick();
+startMenuScene.selectPlayers();assert(startMenuScene.playersMenu.visible&&!previousSettings.visible);
+startMenuScene.showPlayerSettings();assert(previousSettings.items.every(i=>i.destroyed));
+assert(startMenuScene.playerSettingsMenu.items.some(i=>i.text==='player 2 S1.6'));
+startMenuScene.setPalyersSetting();assert.equal(context.playersSettings[1].strategicPlanner,'graph');
+startMenuScene.deletePlayersMenu();assert.equal(startMenuScene.playersMenu,null);assert.equal(startMenuScene.playerSettingsMenu,null);
+
 // Real new-game setup applies the menu IDs before spell initialization (and before UIScene starts).
 const initStart=gameCode.indexOf('    initNewGame: function()'),initEnd=gameCode.indexOf('    _pickSpreadPositions:',initStart);
 const init=run('({'+gameCode.slice(initStart,initEnd)+'}).initNewGame');
@@ -138,4 +169,4 @@ context.initPlayerFogData=()=>{};context.AIStrategicPlannerRegistry.has=id=>cont
 init.call({_pickSpreadPositions:pos=>pos,initSpells(w){setupCalls.push([w.player.name,w.player.planner||'legacy','spells']);}});
 assert.deepEqual(setupCalls,[['a','graph174b'],['a','graph174b','spells'],['b','graph173b'],['b','graph173b','spells'],['h','legacy','spells']]);
 
-console.log('GAME_RUN_CONTROL_PASS: real boundary hooks, pending/cancel/resume/world, stale timers, watchdog, visibility, camera and two selectors');
+console.log('GAME_RUN_CONTROL_PASS: real boundary hooks, pending/cancel/resume/world, stale timers, watchdog, visibility, camera, compact menu and independent settings');
