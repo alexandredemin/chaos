@@ -48,7 +48,7 @@ class AITournamentRunner
 	{
 		if(this.active||this.saving||this.setupPanel)return;
 		const settings=scene.playersMenu.getPlayerSettings();
-		if(!scene.developerMode||!this.eligible(settings))return;
+		if(!DeveloperTools.canRunTournament(settings))return;
 		scene.hideAllMenu();
 		const panel=this.makePanel(true);
 		this.setupPanel=panel;
@@ -69,23 +69,35 @@ class AITournamentRunner
 		for(const kind of this.traceChannels)channels[kind]=this.field(panel,'Trace: '+kind,'checkbox',true);
 		let directory=null,picking=false;
 		const folder=document.createElement('div');folder.style.overflowWrap='anywhere';panel.appendChild(folder);
+		const folderStatus=document.createElement('div');folderStatus.style.color='#ffad9e';panel.appendChild(folderStatus);
 		const browse=this.button(panel,'Choose folder…',async()=>{
-			if(picking||!trace.checked||!all.checked)return;
-			picking=true;syncTrace();
+			if(picking)return;
 			try
 			{
-				if(typeof window.showDirectoryPicker!=='function')throw new Error('Folder export needs a supported browser (e.g. Chrome on localhost or HTTPS).');
-				const selected=await window.showDirectoryPicker({mode:'readwrite'});
-				if(this.setupPanel===panel){directory=selected;error.textContent='';}
+				if(!window.isSecureContext||typeof window.showDirectoryPicker!=='function')
+					throw new Error('Folder picker unavailable. Open the game in a normal Chrome/Edge tab on http://localhost or HTTPS.');
+				// Request the native picker directly in the trusted click, before disabling controls.
+				const selection=window.showDirectoryPicker({mode:'readwrite'});
+				picking=true;folderStatus.textContent='Waiting for the browser folder dialog…';syncTrace();
+				const selected=await selection;
+				if(this.setupPanel!==panel)return;
+				if(!selected||typeof selected.getDirectoryHandle!=='function')throw new Error('No writable directory handle returned.');
+				directory=selected;trace.checked=true;all.checked=true;folderStatus.textContent='';
 			}
-			catch(e){if(this.setupPanel===panel&&e.name!=='AbortError')error.textContent=String(e);}
+			catch(e)
+			{
+				if(this.setupPanel===panel)folderStatus.textContent=e.name==='AbortError'
+					?'Folder selection cancelled or blocked. Try another folder (e.g. Documents/Chaos traces).'
+					:'Folder selection failed: '+(e.message||String(e));
+			}
 			finally{picking=false;syncTrace();}
 		});
 		const syncTrace=()=>{
-			all.disabled=!trace.checked||picking;limit.disabled=!trace.checked;
-			for(const c of Object.values(channels))c.disabled=!trace.checked;
-			browse.disabled=!trace.checked||!all.checked||picking;
-			folder.textContent=trace.checked&&all.checked?(directory?'Folder: '+directory.name:'No folder selected'):'';
+			all.disabled=!trace.checked||picking;limit.disabled=!trace.checked||picking;
+			trace.disabled=picking;
+			for(const c of Object.values(channels))c.disabled=!trace.checked||picking;
+			browse.disabled=picking;
+			folder.textContent=directory?'Folder: '+directory.name:'Choose a writable folder to enable saving every trace.';
 			start.disabled=picking;
 		};
 		trace.onchange=all.onchange=syncTrace;
@@ -113,6 +125,7 @@ class AITournamentRunner
 
 	static start(options,directory=null)
 	{
+		if(!DeveloperTools.enabled)throw new Error('Enable Developer Tools (F2) before starting a tournament.');
 		if(this.active||this.saving)throw new Error('Tournament already running or saving.');
 		const error=this.validate(options,playersSettings,directory);
 		if(error)throw new Error(error);
@@ -540,7 +553,7 @@ class AITournamentRunner
 
 	static button(panel,label,fn)
 	{
-		const b=document.createElement('button');b.textContent=label;b.onclick=fn;
+		const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;
 		Object.assign(b.style,{margin:'6px 6px 0 0',padding:'6px 9px',color:'#eee',background:'#293542',border:'1px solid #778899',cursor:'pointer'});
 		panel.appendChild(b);return b;
 	}

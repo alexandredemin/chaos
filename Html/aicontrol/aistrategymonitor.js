@@ -257,23 +257,19 @@ class AIStrategyOverlay
 const AIStrategyMonitor={
 	visible:false,overlayEnabled:false,mode:'auto',scene:null,selected:null,turnPlayer:null,lastTick:0,
 	renderer:new AIStrategyOverlay(),panel:null,rows:new Map(),unsubscribe:null,
-	init()
+	onKey(e)
 	{
-		document.addEventListener('keydown',e=>{
-			if(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active)return;
-			if(e.key==='F9'){e.preventDefault();if(!e.repeat)this.visible?this.close():this.open();return;}
-			if(!this.scene||e.repeat||e.ctrlKey||e.altKey||e.metaKey||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName)||e.target?.isContentEditable)return;
-			// Hidden monitor: do not activate an explicitly disabled overlay.
-			if(!this.visible&&(!this.overlayEnabled||this.mode==='off'))return;
-			// Physical bracket keys also work in non-Latin keyboard layouts.
-			const delta=e.code==='BracketLeft'||e.key==='['?-1:e.code==='BracketRight'||e.key===']'?1:0;
-			if(delta&&this.eligible().length){e.preventDefault();this.cycle(delta);}
-		},true);
+		if(e.key==='F9'){e.preventDefault();if(!e.repeat)this.visible?this.close():this.open();return;}
+		if(!this.scene||e.repeat||e.ctrlKey||e.altKey||e.metaKey||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName)||e.target?.isContentEditable)return;
+		// Hidden monitor: do not activate an explicitly disabled overlay.
+		if(!this.visible&&(!this.overlayEnabled||this.mode==='off'))return;
+		// Physical bracket keys also work in non-Latin keyboard layouts.
+		const delta=e.code==='BracketLeft'||e.key==='['?-1:e.code==='BracketRight'||e.key===']'?1:0;
+		if(delta&&this.eligible().length){e.preventDefault();this.cycle(delta);}
 	},
 	attach(scene)
 	{
 		this.detach();this.scene=scene;this.turnPlayer=null;
-		if(typeof AITraceRecorder!=='undefined')AITraceRecorder.attach(scene);
 		this.selected=null;this.lastTick=-Infinity;
 		this.unsubscribe=ScenarioEvents.on('turn_started',e=>{this.turnPlayer=e.player;this.refresh(true);});
 		scene.events.once('shutdown',()=>{if(this.scene===scene)this.detach();});
@@ -281,7 +277,6 @@ const AIStrategyMonitor={
 	detach()
 	{
 		this.unsubscribe?.();this.unsubscribe=null;this.close();this.overlayEnabled=false;this.renderer.clear();
-		if(typeof AITraceRecorder!=='undefined')AITraceRecorder.detach();
 		this.scene=null;this.selected=null;this.turnPlayer=null;this.rows.clear();
 		if(this.roster)this.roster.replaceChildren();
 		if(this.notice)this.notice.textContent='';
@@ -427,4 +422,3 @@ const AIStrategyMonitor={
 		}
 	}
 };
-AIStrategyMonitor.init();

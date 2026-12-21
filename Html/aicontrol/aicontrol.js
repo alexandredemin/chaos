@@ -591,7 +591,7 @@ class AIControl
 	getAITestOverride(unit)
 	{
 		const ai=this.ensureUnitAIControl(unit),o=ai.aiTestOverride;
-		return o&&o.enabled===true?o:null;
+		return o&&o.enabled===true&&(typeof DeveloperTools==='undefined'||DeveloperTools.canInspect)?o:null;
 	}
 
 	getHoldTacticalGoal(unit,order)

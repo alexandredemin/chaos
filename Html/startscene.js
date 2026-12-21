@@ -18,21 +18,12 @@ const StartScene = new Phaser.Class({
     create: function ()
     {
         startScene = this;
-        this.developerMode = false;
         this.playersMenu = this.playerSettingsMenu = this.mapMenu = this.settingsMenu = null;
         const onResize=()=>this.resize();
-        const onKey=e=>{
-            if(e.key!=='F2'||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||
-                ['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName)||e.target?.isContentEditable)return;
-            e.preventDefault();
-            if(e.repeat||AITournamentRunner.setupPanel)return;
-            this.developerMode=!this.developerMode;
-            this.playerSettingsMenu?.refreshTournament();
-        };
-        document.addEventListener('keydown',onKey);
+        DeveloperTools.attachMenu(this);
         this.events.once('shutdown',()=>{
             window.removeEventListener('resize',onResize);
-            document.removeEventListener('keydown',onKey);
+            DeveloperTools.detachMenu(this);
         });
         //this.startMenu = new Menu(this, [{label: "start game",action: ()=>startScene.selectMap()},{label: "settings",action: null}]);
         const hasSave = localStorage.getItem("savedGame") !== null;
@@ -277,7 +268,7 @@ const StartScene = new Phaser.Class({
             gameSettings.rules = this.settingsMenu.items[4].options[this.settingsMenu.items[4].optionInd].value;
         }
 
-        const data=tournamentOptions?AITournamentRunner.start(tournamentOptions,tournamentDirectory):{};
+        const data=tournamentOptions?DeveloperTools.startTournament(tournamentOptions,tournamentDirectory):{};
         this.deleteAllMenu();
         startScene.scene.start('GameScene',data);
     },

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const root=path.join(__dirname,'..'),players=[],units=[],entities=[];
 let saveCalls=0,plannerGets=0,stepCalls=0,roll=0;
 const gameSettings={selectedMap:'handmade',spellDistrib:'random',magicPoints:300,showEnemyMoves:false,fogOfWar:false,rules:'standard'};
-const context=vm.createContext({console,TextEncoder,Blob,players,units,entities,gameSettings,playerInd:0,
+const context=vm.createContext({console,TextEncoder,Blob,DeveloperTools:{enabled:true,canInspect:true,tournamentActive:false,tournamentBusy:false},players,units,entities,gameSettings,playerInd:0,
 	PlayerControl:{computer:'computer',human:'human'},map:{width:2,height:2},groundLayer:{layer:{data:[[{index:2},{index:2}],[{index:2},{index:2}]]}},
 	wallsLayer:{layer:{data:[[{index:1},null],[null,null]]}},objectLayer:{objects:[]},playerUsesFogOfWar:()=>false,
 	localStorage:{setItem(key,value){assert.equal(key,'savedGame');saveCalls++;JSON.parse(value);}},

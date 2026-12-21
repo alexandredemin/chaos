@@ -2,7 +2,7 @@
 
 class GameFlowWatchdog
 {
-	static enabled = true;
+	static enabled = false;
 	static stallTimeoutMs = 8000;
 	static ringSize = 120;
 	static storageKey = 'chaos_game_flow_last_stall';
@@ -24,6 +24,7 @@ class GameFlowWatchdog
 		else
 		{
 			this.activePhase = null;
+			this.stallReported = false;
 			this.waits.clear();
 			if(this.timer != null) clearInterval(this.timer);
 			this.timer = null;
@@ -136,7 +137,7 @@ class GameFlowWatchdog
 			console.warn('GameFlowWatchdog: unable to save stall snapshot.',error);
 		}
 		console.error('GAME FLOW STALL',snapshot);
-		if(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active)AITournamentRunner.fail('watchdog: '+snapshot.reason,snapshot);
+		DeveloperTools.onStall(snapshot);
 	}
 
 	static resetAfterBackground(reason='page_visible')
@@ -284,11 +285,11 @@ class AsyncGuard
 			{
 				GameFlowWatchdog.push('async_timeout',{label:label,data:options.data || null});
 				// A recovered timeout is still an invalid benchmark result.
-				if(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active)
+				if(DeveloperTools.tournamentActive)
 				{
 					const snapshot=GameFlowWatchdog.buildSnapshot('async_guard_timeout');
 					GameFlowWatchdog.done(waitId,{source:'timeout'});
-					AITournamentRunner.fail('async timeout: '+label,snapshot);
+					DeveloperTools.failTournament('async timeout: '+label,snapshot);
 					return true;
 				}
 

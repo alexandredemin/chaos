@@ -118,3 +118,7 @@ Base `chaos(20261217-210224).zip`, HEAD 7e3836f (t2_1_wizard_victory). Restored 
 ## EXP-021 — T2.3.1 Trace archive / T2.3.2 Tournament summary
 
 Base `chaos(20261218-214355).zip`, HEAD 50fd94b. 19 Node suites pass: production runner lifecycle with mock directory writer (wait for close, checkpoint/final manifest, stop, write failure, manual trace rescue, startup trace ownership, cap restore); actual trace JSON Blob, channels and truncation reason; independent online mean fixtures with swap, same planner, shorter games and partial/stopped exclusions. No real Chrome directory permission/write, final Canvas rendering or throughput measurement. S1.7.4b, combat and RNG unchanged.
+
+## EXP-022 — T2.4 + folder picker hotfix
+
+Base `chaos(20261221-202220).zip`, HEAD 3d0089b. User confirms final report works; native directory click no visible response. Existing button disabled until two flags and AbortError swallowed; actual local failure cause unconfirmed. Hotfix direct click, auto-enable both flags, near-button pending/error message. 20 Node suites: actual setup callback with mock picker success/cancel/security/insecure, existing archive lifecycle, F2 single gate/scene/hotkey routing, pause and tournament lock, override cleanup, runtime timeout recovery with watchdog off, real DevConsole DOM/hooks with stubs. Chromium wrapper present but binary unavailable; no real browser picker or Phaser playthrough. No AI policy changes.

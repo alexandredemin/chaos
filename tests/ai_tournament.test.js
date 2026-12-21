@@ -35,7 +35,7 @@ class TileMap
 	tileToWorldXY(x,y){return {x:x*16,y:y*16};}
 }
 const context=vm.createContext({
-	console:{log(){},warn(){},error(...a){calls.push(['error',...a]);}},
+	console:{log(){},info(){},warn(){},error(...a){calls.push(['error',...a]);}},
 	Blob,crypto:{randomUUID:()=> 'fixture-'+nextTimer},Date:TestDate,performance:{now:()=>now},setInterval:()=>1,clearInterval(){},
 	setTimeout(fn){const id=++nextTimer;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),
 	document:{hidden:false,body:new Element(),createElement:()=>new Element(),createTextNode:t=>t,addEventListener(){},removeEventListener(){}},
@@ -60,9 +60,9 @@ const html=read('index.html');
 run(html.slice(html.indexOf('    function clone('),html.indexOf('    function shouldShowActionAnimation(')));
 run(html.slice(html.indexOf('    function buildGameSave('),html.indexOf('    function resize()')));
 run(html.slice(html.indexOf('    function startTurn()'),html.indexOf('    function resetInteractionScenario()')));
-for(const f of ['configs','autotilerules','scenarioevents','mapvisualsystem','entityfeatures','baseunit','unit','player','entity','item','flowwatchdog','gameruncontroller','gamescene','aicontrol/aithreat','aitournamenttelemetry','aitournamentarchive','aitournamentsummary','aitournamentrunner',
+for(const f of ['configs','autotilerules','scenarioevents','mapvisualsystem','entityfeatures','baseunit','unit','player','entity','item','flowwatchdog','gameruncontroller','devgamecontrol','developertools','gamescene','aicontrol/aithreat','aitournamenttelemetry','aitournamentarchive','aitournamentsummary','aitournamentrunner',
 	'mapgeneration/mapgenerationconfig','maptemplates/skirmish_arena','mapgeneration/zonegraph','mapgeneration/dungeongenerator','mapgeneration/mapautotiler','mapgeneration/mapcontentgenerator','mapgenerator'])run(read('Html/'+f+'.js'));
-const R=run('AITournamentRunner'),W=run('GameFlowWatchdog'),C=run('GameRunController'),S=run('ScenarioEvents'),G=run('GameScene');
+const R=run('AITournamentRunner'),W=run('GameFlowWatchdog'),C=run('GameRunController'),S=run('ScenarioEvents'),G=run('GameScene'),D=run('DeveloperTools');
 const initialPlayers=plain(context.playersSettings),initialSettings=plain(context.gameSettings);
 const scene={sys:{settings:{status:8}},events:{once(_,fn){this.shutdown=fn;}},add:{existing(){},image(x,y,key){return new Sprite(scene,x,y,key);},sprite(x,y,key){return new Sprite(scene,x,y,key);}},
 	children:{bringToTop(){}},physics:{add:{existing(){}},world:{setBounds(){}}},anims:{create(){},generateFrameNumbers(){return[];}},textures:{exists:()=>true},
@@ -131,7 +131,7 @@ const navigation=[];
 const menuScene={developerMode:false,playersMenu:{getPlayerSettings:()=>initialPlayers},
 	hideAllMenu(){navigation.push('hide');},showPlayerSettings(){navigation.push('settings');},events:{once(){}}};
 R.openSetup(menuScene);assert.equal(R.setupPanel,null);
-menuScene.developerMode=true;R.openSetup(menuScene);assert(R.setupPanel);
+D.setEnabled(true);R.openSetup(menuScene);assert(R.setupPanel);
 R.setupPanel.children.find(el=>el.textContent==='Return').onclick();
 assert.equal(R.setupPanel,null);assert.deepEqual(navigation,['hide','settings']);
 data=R.start(opts);
@@ -269,7 +269,29 @@ console.log('AI_TOURNAMENT_PASS: generated-map save/load parity, paired swaps, w
 
 // Simulated File System Access API with a gated close and explicit disk errors.
 async function archiveTests()
-{
+	{
+		// Native selection must be invoked once even before either checkbox is checked.
+		const dir={name:'Chaos traces',getDirectoryHandle(){}};
+		context.window.isSecureContext=true;
+		let picks=0,resolvePick;
+		context.window.showDirectoryPicker=opts=>{picks++;assert.equal(opts.mode,'readwrite');return new Promise(r=>resolvePick=r);};
+		R.openSetup(menuScene);
+		const pick=R.setupPanel.children.find(el=>el.textContent==='Choose folder…');
+		assert(pick&&!pick.disabled);
+		const pending=pick.onclick();assert.equal(picks,1);assert(pick.disabled);
+		resolvePick(dir);await pending;assert(!pick.disabled);
+		assert(R.setupPanel.children.some(el=>el.textContent==='Folder: Chaos traces'));
+		const labels=R.setupPanel.children.filter(el=>el.children.some(x=>x==='Detailed trace'||x==='Save every game trace to folder'));
+		assert.equal(labels.length,2);assert(labels.every(l=>l.children.at(-1).checked));
+		context.window.showDirectoryPicker=()=>Promise.reject(Object.assign(new Error('cancelled'),{name:'AbortError'}));
+		await pick.onclick();
+		assert(R.setupPanel.children.some(el=>typeof el.textContent==='string'&&el.textContent.includes('selection cancelled or blocked')));
+		context.window.showDirectoryPicker=()=>Promise.reject(Object.assign(new Error('denied'),{name:'SecurityError'}));
+		await pick.onclick();assert(R.setupPanel.children.some(el=>el.textContent==='Folder selection failed: denied'));
+		context.window.isSecureContext=false;await pick.onclick();
+		assert(R.setupPanel.children.some(el=>typeof el.textContent==='string'&&el.textContent.includes('Folder picker unavailable')));
+		R.closeSetup();context.window.isSecureContext=true;
+
 	const files=new Map();let rejectWrites=false,releaseTrace=null,gateTrace=true;
 	const directory=(prefix='')=>({name:'fixture-folder',async getDirectoryHandle(name){return directory(prefix+name+'/');},
 		async getFileHandle(name){return {async createWritable(){let data;return {

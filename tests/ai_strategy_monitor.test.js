@@ -29,8 +29,10 @@ const context=vm.createContext({console,document,players,units,map,PlayerControl
 	setTimeout:()=>{},localStorage:{getItem(){return '{"testSave":true}';}},saveGame(){saveCalls++;},
 	AICombatValue:{unitValue:u=>u.strength},AIAssemblyPlanner:class {constructor(){} }});
 function load(file){vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),context,{filename:file});}
-for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiheap.js','aicontrol/aitopologygraph.js','aicontrol/aistrategicposition.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aigraph17planner.js','aicontrol/aigraph173bplanner.js','aicontrol/aigraph174bplanner.js','aicontrol/aitracerecorder.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js','aicontrol/aicontrol.js','aicontrol/aimessages.js'])load(f);
-const get=s=>vm.runInContext(s,context),Monitor=get('AIStrategyMonitor'),AITest=get('AITest'),Order=get('AIOrder'),Events=get('ScenarioEvents'),Registry=get('AIStrategicPlannerRegistry'),Trace=get('AITraceRecorder'),AIControl=get('AIControl');
+for(const f of ['scenarioevents.js','aicontrol/aiconfig.js','aicontrol/aiheap.js','aicontrol/aitopologygraph.js','aicontrol/aistrategicposition.js','aicontrol/aiorder.js','aicontrol/aistrategicplanner.js','aicontrol/aigraphstrategicplanner.js','aicontrol/aigraph17planner.js','aicontrol/aigraph173bplanner.js','aicontrol/aigraph174bplanner.js','aicontrol/aitracerecorder.js','aicontrol/aistrategymonitor.js','aicontrol/aitest.js','aicontrol/aicontrol.js','aicontrol/aimessages.js','devgamecontrol.js','developertools.js'])load(f);
+const get=s=>vm.runInContext(s,context),Monitor=get('AIStrategyMonitor'),AITest=get('AITest'),Order=get('AIOrder'),Events=get('ScenarioEvents'),Registry=get('AIStrategicPlannerRegistry'),Trace=get('AITraceRecorder'),AIControl=get('AIControl'),D=get('DeveloperTools');
+context.GameRunController={state:'RUNNING',canToggle:()=>false};context.GameFlowWatchdog={setEnabled(){},events:[]};
+D.init();
 Registry.register('legacy',ai=>({ai,plan(){throw Error('monitor must never run plan');}}));
 function makePlayer(name,control,planner='legacy',independent=false)
 {
@@ -48,7 +50,7 @@ graph.goals.set(goal.key,goal);graph.activeKeys=[goal.key];graph.assignments.set
 graph.lastDecision={turn:1,score:10,goals:[{...goal,x:2,y:2,required:5,value:14}],candidates:[],allocationDiagnostics:{steps:[],unassigned:[]}};
 p1.fighter.aiControl.order=Order.create('hold',null,[4,4],{state:{assemblyKey:goal.key}});
 const originalOrder=p1.fighter.aiControl.order;
-Monitor.attach(scene);Events.beginTurn(p1,0);key('F9');
+D.setEnabled(true);D.attachGame(scene);Events.beginTurn(p1,0);key('F9');
 assert.equal(Monitor.visible,true);assert.equal(Monitor.mode,'auto');assert.equal(Monitor.rows.size,2);assert.equal(Monitor.selected,p1);assert.equal(Monitor.renderer.player,p1);
 assert.match(Monitor.summary.textContent,/Arrived now: 1\/1 \| Strength 6 \/ 5/);assert.match(Monitor.summary.textContent,/Last check: ready 0 pending 6/);
 assert(Monitor.renderer.objects.some(o=>o.text?.startsWith('ASSEMBLY 6/5')));
@@ -204,6 +206,6 @@ Trace.set('events',true);assert(!Trace.active());Trace.limitBytes=32*1024*1024;
 // Keep old game until explicitly cleared, do not mix histories.
 Trace.attach({});assert(Trace.previousGame);assert.equal(Trace.records.length,count);Trace.set('strategy',true);assert(!Trace.active());Trace.reset();assert.equal(Trace.records.length,0);Trace.set('events',true);assert(Trace.enabled('events'));
 
-shutdown();assert.equal(Monitor.scene,null);assert(!Monitor.visible);assert.equal(Monitor.rows.size,0);assert.equal(Events.listeners.has('turn_started'),false);assert(!Trace.active());assert(!Events.listeners.has('*'));
+shutdown();D.detachGame(scene);assert.equal(Monitor.scene,null);assert(!Monitor.visible);assert.equal(Monitor.rows.size,0);assert.equal(Events.listeners.has('turn_started'),false);assert(!Trace.active());assert(!Events.listeners.has('*'));
 assert.equal(p1.fighter.aiControl.order,originalOrder);
 console.log('AI_STRATEGY_MONITOR_AND_TRACE_PASS: hidden overlay, opt-in, real planning/dispatch hooks, events, pause/export, cap and shutdown');

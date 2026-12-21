@@ -24,6 +24,7 @@ const AITraceRecorder={
 	set(kind,value)
 	{
 		if(!this.scene||!Object.hasOwn(this.flags,kind)||this.flags[kind]===!!value)return;
+		if(value&&typeof DeveloperTools!=='undefined'&&!DeveloperTools.enabled)return;
 		if(value&&(this.previousGame||this.stopReason==='size limit reached'))return;
 		const wasActive=this.active();this.flags[kind]=!!value;
 		if(value&&!this.recordedChannels.includes(kind))this.recordedChannels.push(kind);

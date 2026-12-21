@@ -29,38 +29,35 @@ const AITest = {
 	geometryCache: null,
 	geometrySummary: '',
 
-	init()
+	onKey(e)
 	{
-		document.addEventListener('keydown', e => {
-			if(typeof AITournamentRunner!=='undefined'&&AITournamentRunner.active)return;
-			const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
-			if(tag === 'input' || tag === 'textarea' || tag === 'select') return;
-			if(e.key !== 'F6' && e.key !== 'F7' && e.key !== 'F8' && e.key !== 'Escape') return;
+		const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
+		if(tag === 'input' || tag === 'textarea' || tag === 'select') return;
+		if(e.key !== 'F6' && e.key !== 'F7' && e.key !== 'F8' && e.key !== 'Escape') return;
 
-			if(e.key === 'Escape' && this.pickMode != null)
-			{
-				e.preventDefault();
-				this.pickMode = null;
-				this.updateStatus('selection cancelled');
-				this.openMenu(true);
-				return;
-			}
-			if(e.key === 'F6')
-			{
-				e.preventDefault();
-				this.planOnly();
-			}
-			else if(e.key === 'F7')
-			{
-				e.preventDefault();
-				this.executeStep();
-			}
-			else if(e.key === 'F8')
-			{
-				e.preventDefault();
-				this.openMenu();
-			}
-		}, true);
+		if(e.key === 'Escape' && this.pickMode != null)
+		{
+			e.preventDefault();
+			this.pickMode = null;
+			this.updateStatus('selection cancelled');
+			this.openMenu(true);
+			return;
+		}
+		if(e.key === 'F6')
+		{
+			e.preventDefault();
+			this.planOnly();
+		}
+		else if(e.key === 'F7')
+		{
+			e.preventDefault();
+			this.executeStep();
+		}
+		else if(e.key === 'F8')
+		{
+			e.preventDefault();
+			this.openMenu();
+		}
 	},
 
 	ensureUI()
@@ -1387,5 +1384,3 @@ const AITest = {
 		}
 	}
 };
-
-AITest.init();

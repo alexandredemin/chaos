@@ -9,7 +9,7 @@ const events=[], timers=new Map(), listeners=new Map(), removed=[], world=[];
 let nextTimer=0, now=0;
 class MockDate extends Date {static now(){return now;}}
 const context = vm.createContext({
-	console:{log(){},warn(){},error(...a){events.push(['error',...a]);}},
+	console:{log(){},info(){},warn(){},error(...a){events.push(['error',...a]);}},
 	Date:MockDate, setInterval(){return 1;},clearInterval(){},
 	setTimeout(fn){const id=++nextTimer;timers.set(id,fn);return id;},
 	clearTimeout(id){timers.delete(id);},
@@ -33,34 +33,37 @@ const context = vm.createContext({
 const run = s=>vm.runInContext(s,context);
 run(read('Html/flowwatchdog.js'));
 run(read('Html/gameruncontroller.js'));
+run(read('Html/devgamecontrol.js'));
+run(read('Html/developertools.js'));
 const html=read('index.html');
 run(html.slice(html.indexOf('    function startTurn()'),html.indexOf('    function resetInteractionScenario()')));
-const C=run('GameRunController'),W=run('GameFlowWatchdog');
+const C=run('GameRunController'),W=run('GameFlowWatchdog'),D=run('DeveloperTools'),V=run('DevGameControl');
+D.init();assert(!D.enabled&&!W.enabled);D.setEnabled(true);
 function scene(){return {events:{once(_,fn){this.shutdown=fn;}},origDragPointX:9,origDragPointY:4};}
 function player(name,control='computer'){return {name,control,units:[{}],startTurn(){events.push('recover '+name);}};}
 const a=player('a'),b=player('b');
 context.players=[a,b];
 const scene1=scene();
-C.attach(scene1);assert.equal(C.button.style.display,'none');
-run('startTurn()');assert.equal(C.button.style.display,'none');assert.equal(C.phase,'turn');assert.deepEqual(events.slice(0,4),['save','roundStart','start a','hideArrows']);
+C.attach(scene1);assert.equal(V.button.style.display,'none');
+run('startTurn()');assert.equal(V.button.style.display,'none');assert.equal(C.phase,'turn');assert.deepEqual(events.slice(0,4),['save','roundStart','start a','hideArrows']);
 assert(events.includes('recover a'));
 const key=(props={})=>{let prevented=false;listeners.get('keydown')({key:'F10',preventDefault(){prevented=true;},...props});return prevented;};
 assert(!key({target:{tagName:'INPUT'}}));assert(!key({ctrlKey:true}));assert(key({repeat:true}));assert.equal(C.state,'RUNNING');
-assert(key());assert.equal(C.state,'PAUSE_REQUESTED');assert(!W.paused);assert.equal(C.button.style.display,'');assert.match(C.button.textContent,/PAUSE REQUESTED/);
+assert(key());assert.equal(C.state,'PAUSE_REQUESTED');assert(!W.paused);assert.equal(V.button.style.display,'');assert.match(V.button.textContent,/PAUSE REQUESTED/);
 key();assert.equal(C.state,'RUNNING');key();
 C.scheduleEndTurn();const callback=timers.get(C.endTimer);C.scheduleEndTurn();assert.equal(timers.size,1);
 callback();assert.equal(C.state,'PAUSED');assert.equal(context.playerInd,1);assert(W.paused);assert(context.pointerBlocked);
-assert.equal(C.button.style.display,'');assert.match(C.button.textContent,/PAUSE - resume/);
+assert.equal(V.button.style.display,'');assert.match(V.button.textContent,/PAUSE - resume/);
 assert.equal(scene1.origDragPointX,null);assert(!events.includes('start b'));assert.equal(events.filter(x=>x==='save').length,1);
 const len=events.length;callback();run('startTurn();endTurn();moveEntites()');assert.equal(events.length,len,'no progression while paused');
 W.beginPhase('test');now+=9000;W.check();assert(!W.stallReported);
-W.endPhase();C.button.onclick();assert.equal(C.button.style.display,'none');assert.equal(C.phase,'turn');assert(!W.paused);assert.equal(events.filter(x=>x==='start b').length,1);assert.equal(events.filter(x=>x==='save').length,2);
+W.endPhase();V.button.onclick();assert.equal(V.button.style.display,'none');assert.equal(C.phase,'turn');assert(!W.paused);assert.equal(events.filter(x=>x==='start b').length,1);assert.equal(events.filter(x=>x==='save').length,2);
 callback();assert.equal(context.playerInd,1,'stale previous-turn timer ignored');
 
 // Completing the last player's turn also completes world entities before pausing.
 context.entities=[{moved:false,makeMove(){world.push('dispatched');}}];
 C.scheduleEndTurn();timers.get(C.endTimer)();assert.equal(C.phase,'world');
-assert(key());assert.equal(C.state,'PAUSE_REQUESTED');assert(!W.paused);assert.equal(C.button.style.display,'');assert.match(C.button.textContent,/PAUSE REQUESTED/);
+assert(key());assert.equal(C.state,'PAUSE_REQUESTED');assert(!W.paused);assert.equal(V.button.style.display,'');assert.match(V.button.textContent,/PAUSE REQUESTED/);
 context.entities[0].moved=true;run('moveEntites()');assert.equal(C.state,'PAUSED');assert.equal(context.playerInd,0);assert.equal(context.entities[0].moved,false);
 assert.equal(events.filter(x=>x==='roundStart').length,1);
 key();assert.equal(events.filter(x=>x==='roundStart').length,2);assert.equal(events.filter(x=>x==='start a').length,2);
@@ -69,14 +72,14 @@ assert.deepEqual(world,['dispatched']);
 // Actual watchdog still reports a stall during pending, and resumes with a fresh budget.
 key();W.beginPhase('test');now+=9000;W.check();assert(W.stallReported);W.endPhase();key();
 C.scheduleEndTurn();const stale=timers.get(C.endTimer);scene1.events.shutdown();
-assert.equal(C.phase,'inactive');assert(!listeners.has('keydown'));assert.equal(C.button,null);
+assert.equal(C.phase,'inactive');assert(listeners.has('keydown'));assert.equal(V.button,null);
 const scene2=scene();context.playerInd=0;C.attach(scene2);run('startTurn()');stale();assert.equal(context.playerInd,0);
 assert(C.canToggle());C.detach();
 
 // Empty players still advance once; victory and human turns cannot request pause.
 context.playerInd=0;context.players=[{...a,units:[]},b];context.entities=[];
 C.attach(scene());run('startTurn()');assert(C.endTimer!=null);timers.get(C.endTimer)();
-assert.equal(C.phase,'finished');assert(!C.canToggle());assert.equal(C.button.style.display,'none');C.detach();
+assert.equal(C.phase,'finished');assert(!C.canToggle());assert.equal(V.button.style.display,'none');C.detach();
 context.playerInd=0;context.players=[player('human','human'),b];
 C.attach(scene());run('startTurn()');assert(!C.canToggle());assert(!key());C.detach();
 context.players=[a,b];
@@ -85,10 +88,10 @@ context.players=[a,b];
 const ordinary={active:true,visible:false,features:{}},invisible={active:true,visible:false,features:{invisible:true}},
 	hidden={active:true,visible:false,hidden:true,features:{visible:false}},door={active:true,visible:true,features:{visible:false}};
 context.gameSettings.showEnemyMoves=false;context.units=[ordinary,invisible];context.entities=[hidden,door];
-C.showObserverVisibility();assert(ordinary.visible);assert(!invisible.visible);assert(!hidden.visible);assert(door.visible);assert(!door.features.visible);
-C.restoreVisibility();assert(!ordinary.visible);assert(door.visible);
-context.gameSettings.fogOfWar=true;C.showObserverVisibility();assert(!ordinary.visible);
-context.gameSettings.fogOfWar=false;context.players=[a,player('human','human')];C.showObserverVisibility();assert(!ordinary.visible);
+V.showObserverVisibility();assert(ordinary.visible);assert(!invisible.visible);assert(!hidden.visible);assert(door.visible);assert(!door.features.visible);
+V.restoreVisibility();assert(!ordinary.visible);assert(door.visible);
+context.gameSettings.fogOfWar=true;V.showObserverVisibility();assert(!ordinary.visible);
+context.gameSettings.fogOfWar=false;context.players=[a,player('human','human')];V.showObserverVisibility();assert(!ordinary.visible);
 
 // Actual camera update: paused input pans, running AI or world does not, human input unchanged.
 const gameCode=read('Html/gamescene.js'),upStart=gameCode.indexOf('    update: function()'),upEnd=gameCode.indexOf('    generateMap:',upStart);
@@ -115,7 +118,8 @@ const ui=read('Html/ui.js');
 run(ui.slice(ui.indexOf('class MenuItem extends'),ui.indexOf('//---------------------------- Scroll class')));
 const PlayersMenu=run('PlayersMenu'),PlayerSettingsMenu=run('PlayerSettingsMenu');
 const menuActions=[],menuScene={add:{existing(){}},developerMode:false,showPlayerSettings(){menuActions.push('settings');},startGame(){menuActions.push('start');},selectPlayers(){menuActions.push('players');}};
-const menu=new PlayersMenu(menuScene,4);
+D.setEnabled(false);
+const menu=new PlayersMenu(menuScene,4);menuScene.playersMenu=menu;
 context.AITournamentRunner={active:false,eligible:settings=>settings.filter(p=>p.control).length>=2&&settings.filter(p=>p.control).every(p=>p.control==='computer'),
 	openSetup(){menuActions.push('tournament');}};
 menu.resize();menu.show();assert(menu.width*menu.scale<=600);assert.equal(menu.size,.75);
@@ -126,7 +130,7 @@ menu.items[3].onClick();menu.items[3].onClick(); // off
 menu.hide();
 let pm=new PlayerSettingsMenu(menuScene,menu);pm.show();
 assert(!pm.tournamentItem.visible);assert(pm.items.some(i=>i.text==='player 1 human'));assert(!pm.items.some(i=>i.text.startsWith('player 4')));
-menuScene.developerMode=true;pm.refreshTournament();assert(!pm.tournamentItem.visible);
+D.setEnabled(true);pm.refreshTournament();assert(!pm.tournamentItem.visible);
 pm.items.find(i=>i.text==='player 2 Legacy').onClick();assert.equal(menu.getPlayerSettings()[1].strategicPlanner,'graph');
 pm.items.find(i=>i.text==='return').onClick();assert.equal(menuActions.pop(),'players');pm.delete();
 menu.show();menu.items[0].onClick();menu.items[0].onClick(); // human -> off -> computer
@@ -135,7 +139,7 @@ assert.equal(pm.items.find(i=>i.text.startsWith('player 2')).text,'player 2 S1.6
 for(let i=0;i<4;i++)pm.items.find(item=>item.text.startsWith('player 1 ')).onClick();
 assert.equal(menu.getPlayerSettings()[0].strategicPlanner,'graph174b');
 pm.tournamentItem.onClick();assert.equal(menuActions.pop(),'tournament');pm.items.find(i=>i.text==='start game').onClick();assert.equal(menuActions.pop(),'start');
-menuScene.developerMode=false;pm.refreshTournament();assert(!pm.tournamentItem.visible);
+D.setEnabled(false);pm.refreshTournament();assert(!pm.tournamentItem.visible);
 pm.hide();assert(pm.items.every(i=>!i.visible));pm.delete();assert(pm.items.every(i=>i.destroyed));
 menu.show();menu.items[0].onClick();assert.equal(menu.getPlayerSettings()[0].strategicPlanner,null);
 menu.items[0].onClick();menu.items[0].onClick();assert.equal(menu.getPlayerSettings()[0].strategicPlanner,'graph174b');

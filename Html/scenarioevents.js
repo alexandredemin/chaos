@@ -43,7 +43,7 @@ class ScenarioEventBus
 
 	static setDebug(enabled)
 	{
-		this.debug = enabled === true;
+		this.debug = enabled === true&&(typeof DeveloperTools==='undefined'||DeveloperTools.enabled&&!DeveloperTools.tournamentBusy);
 		return this.debug;
 	}
 

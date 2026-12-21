@@ -378,7 +378,7 @@ class PlayerSettingsMenu extends Menu
 		});
 		// At least the title/start/return exist even if all slots are off.
 		if(items.length>1)items.push({label:'',action:null});
-		items.push({label:'start game',action:()=>scene.startGame()},{label:'AI Tournament',action:()=>AITournamentRunner.openSetup(scene)},
+		items.push({label:'start game',action:()=>scene.startGame()},{label:'AI Tournament',action:()=>DeveloperTools.openTournament(scene)},
 			{label:'return',action:()=>scene.selectPlayers()});
 		super(scene,items);
 		this.scene=scene;
@@ -399,7 +399,7 @@ class PlayerSettingsMenu extends Menu
 
 	refreshTournament()
 	{
-		const enabled=this.scene.developerMode&&typeof AITournamentRunner!=='undefined'&&AITournamentRunner.eligible(this.playersMenu.getPlayerSettings());
+		const enabled=DeveloperTools.canRunTournament(this.playersMenu.getPlayerSettings());
 		this.showTournament=!!enabled;
 		const count=this.items.length-(enabled?0:1);
 		this.width=Math.max(this.baseWidth,enabled?this.tournamentWidth:0);

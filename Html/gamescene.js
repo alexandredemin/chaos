@@ -16,7 +16,7 @@ var GameScene = new Phaser.Class({
   
     create: function (data)
     {
-        if(typeof AITournamentRunner!=='undefined'&&!AITournamentRunner.accepts(data)){this.scene.stop();return;}
+        if(!DeveloperTools.acceptsScene(data)){this.scene.stop();return;}
         resetMatchState();
         this.origDragPointX=this.origDragPointY=null;
         const savedGame = data?.savedState;
@@ -110,8 +110,7 @@ var GameScene = new Phaser.Class({
         //this.debug = new DebugOverlay(this);
           
         GameRunController.attach(this);
-        if(typeof AIStrategyMonitor !== 'undefined') AIStrategyMonitor.attach(this);
-        if(AITournamentRunner.active&&AITournamentRunner.options.fast)this.sys.setVisible(false);
+        if(DeveloperTools.fastMode)this.sys.setVisible(false);
         this.scene.launch('UIScene',data);
     },
 
@@ -121,10 +120,9 @@ var GameScene = new Phaser.Class({
 
         let pointer = this.input.activePointer;
 
-        if(typeof AITest !== 'undefined' && AITest.liveRefresh) AITest.tick();
-        if(typeof AIStrategyMonitor !== 'undefined') AIStrategyMonitor.tick(this);
+        DeveloperTools.tickGame(this);
         const canInspect = GameRunController.isPaused() || (!pointerBlocked && players[playerInd]?.control===PlayerControl.human);
-        if(canInspect && typeof AITest !== 'undefined' && (AITest.pickMode!=null||AITest.consumePointer) && AITest.handlePointer(this,pointer)) return;
+        if(canInspect && DeveloperTools.handlePointer(this,pointer)) return;
 
         if(pointer.isDown && canInspect)
         {
@@ -536,9 +534,5 @@ function resetMatchState()
 	AITopologyRuntime.invalidate();
 	ScenarioEvents.clear();ScenarioEvents.setMapMetadata(null);
 	ScenarioEvents.roundIndex=0;ScenarioEvents.sequence=0;ScenarioEvents.activeTurnPlayerInd=null;
-	AITest.clearGuardOverlay();
-	Object.assign(AITest,{debugUnit:null,pickMode:null,draft:null,lastPlan:null,consumePointer:false,liveRefresh:false,
-		guardOverlayMode:'none',guardOverlaySignature:null,pathGoal:null,geometryCache:null});
-	if(AITest.menu)AITest.menu.style.display='none';
-	if(AITest.status)AITest.status.style.display='none';
+	DeveloperTools.resetMatch();
 }

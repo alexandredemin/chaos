@@ -263,7 +263,7 @@ class HiddenSystem
 	// Enables/disables developer markers for every currently hidden entity. Returns the new state.
 	static setDebugOverlayEnabled(enabled)
 	{
-		globalThis.debugShowHiddenObjects = enabled === true;
+		globalThis.debugShowHiddenObjects = enabled === true&&(typeof DeveloperTools==='undefined'||DeveloperTools.canInspect);
 		if(typeof entities !== 'undefined' && Array.isArray(entities))
 			for(const entity of entities) this.syncDebugMarker(entity);
 		return globalThis.debugShowHiddenObjects;
