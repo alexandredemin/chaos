@@ -2,6 +2,9 @@
 class AITournamentRunner
 {
 	static active = false;
+	static saving = false;
+	static traceLimits = [32,64,128,256];
+	static traceChannels = ['strategy','tactics','events'];
 	static victoryCondition = 'last_surviving_wizard';
 	static panel = null;
 	static setupPanel = null;
@@ -24,19 +27,26 @@ class AITournamentRunner
 		return list.length>=2&&list.every(p=>p.control===PlayerControl.computer&&AIStrategicPlannerRegistry.has(p.strategicPlanner));
 	}
 
-	static validate(options,settings)
+	static validate(options,settings,directory=null)
 	{
 		if(!this.eligible(settings))return 'Select at least two computer players; all active players must be computer.';
 		if(!Number.isInteger(options.games)||options.games<1||options.games>500)return 'Games: enter an integer from 1 to 500.';
 		if(!Number.isInteger(options.maxRounds)||options.maxRounds<1||options.maxRounds>3000)return 'Round limit: enter an integer from 1 to 3000.';
 		if(options.paired&&(this.participants(settings).length!==2||options.games%2!==0))
 			return 'Paired mode requires two players and an even number of games.';
+		if(options.trace)
+		{
+			if(options.traceMode==='all'&&!directory)return 'Choose a destination folder for all game traces.';
+			if(options.traceLimitMiB!=null&&!this.traceLimits.includes(options.traceLimitMiB))return 'Invalid trace size limit.';
+			if(options.traceChannels!=null&&(!Array.isArray(options.traceChannels)||!options.traceChannels.length||options.traceChannels.some(k=>!this.traceChannels.includes(k))))
+				return 'Select at least one trace channel.';
+		}
 		return null;
 	}
 
 	static openSetup(scene)
 	{
-		if(this.active||this.setupPanel)return;
+		if(this.active||this.saving||this.setupPanel)return;
 		const settings=scene.playersMenu.getPlayerSettings();
 		if(!scene.developerMode||!this.eligible(settings))return;
 		scene.hideAllMenu();
@@ -52,7 +62,33 @@ class AITournamentRunner
 		const paired=this.field(panel,'Paired games (swap AI, same initial state)','checkbox',duel);
 		paired.disabled=!duel;
 		const fast=this.field(panel,'Fast mode (no action animations)','checkbox',true);
-		const trace=this.field(panel,'Detailed trace (latest game only, up to 32 MiB)','checkbox',false);
+		const trace=this.field(panel,'Detailed trace','checkbox',false);
+		const all=this.field(panel,'Save every game trace to folder','checkbox',false);
+		const limit=this.selectField(panel,'Trace limit per game (MiB)',this.traceLimits);
+		const channels={};
+		for(const kind of this.traceChannels)channels[kind]=this.field(panel,'Trace: '+kind,'checkbox',true);
+		let directory=null,picking=false;
+		const folder=document.createElement('div');folder.style.overflowWrap='anywhere';panel.appendChild(folder);
+		const browse=this.button(panel,'Choose folder…',async()=>{
+			if(picking||!trace.checked||!all.checked)return;
+			picking=true;syncTrace();
+			try
+			{
+				if(typeof window.showDirectoryPicker!=='function')throw new Error('Folder export needs a supported browser (e.g. Chrome on localhost or HTTPS).');
+				const selected=await window.showDirectoryPicker({mode:'readwrite'});
+				if(this.setupPanel===panel){directory=selected;error.textContent='';}
+			}
+			catch(e){if(this.setupPanel===panel&&e.name!=='AbortError')error.textContent=String(e);}
+			finally{picking=false;syncTrace();}
+		});
+		const syncTrace=()=>{
+			all.disabled=!trace.checked||picking;limit.disabled=!trace.checked;
+			for(const c of Object.values(channels))c.disabled=!trace.checked;
+			browse.disabled=!trace.checked||!all.checked||picking;
+			folder.textContent=trace.checked&&all.checked?(directory?'Folder: '+directory.name:'No folder selected'):'';
+			start.disabled=picking;
+		};
+		trace.onchange=all.onchange=syncTrace;
 		const telemetry=this.field(panel,'Live tournament telemetry','checkbox',true);
 		const history=this.field(panel,'Include latest game round history in JSON','checkbox',false);
 		telemetry.onchange=()=>{history.disabled=!telemetry.checked;if(!telemetry.checked)history.checked=false;};
@@ -60,25 +96,35 @@ class AITournamentRunner
 		note.textContent='Victory: last surviving player wizard. Spell decks and summon choices remain random. Paired mode is for two players only. An engine error stops the series so the results can be inspected.';
 		note.style.color='#b9c5d0';panel.appendChild(note);
 		const error=document.createElement('div');error.style.color='#ffad9e';panel.appendChild(error);
-		this.button(panel,'Start tournament',()=>{
-			const opts={games:Number(games.value),maxRounds:Number(rounds.value),paired:paired.checked,fast:fast.checked,trace:trace.checked,telemetry:telemetry.checked,telemetryHistory:telemetry.checked&&history.checked};
-			error.textContent=this.validate(opts,settings)||'';
+		const start=this.button(panel,'Start tournament',()=>{
+			if(picking)return;
+			const opts={games:Number(games.value),maxRounds:Number(rounds.value),paired:paired.checked,fast:fast.checked,trace:trace.checked,traceMode:trace.checked&&all.checked?'all':'latest',traceLimitMiB:Number(limit.value),traceChannels:Object.keys(channels).filter(k=>channels[k].checked),telemetry:telemetry.checked,telemetryHistory:telemetry.checked&&history.checked};
+			error.textContent=this.validate(opts,settings,directory)||'';
 			if(error.textContent)return;
 			this.closeSetup();
-			scene.startGame(opts);
+			scene.startGame(opts,opts.traceMode==='all'?directory:null);
 		});
+		syncTrace();
 		this.button(panel,'Return',()=>{this.closeSetup();scene.showPlayerSettings();});
 		scene.events.once('shutdown',()=>{if(this.setupPanel===panel)this.closeSetup();});
 	}
 
 	static closeSetup(){this.setupPanel?.remove();this.setupPanel=null;}
 
-	static start(options)
+	static start(options,directory=null)
 	{
-		const error=this.validate(options,playersSettings);
+		if(this.active||this.saving)throw new Error('Tournament already running or saving.');
+		const error=this.validate(options,playersSettings,directory);
 		if(error)throw new Error(error);
 		this.closePanel();
 		this.options=this.copy(options);
+		this.options.traceMode=options.trace&&options.traceMode==='all'?'all':'latest';
+		this.options.traceLimitMiB=options.traceLimitMiB??32;
+		this.options.traceChannels=options.traceChannels??[...this.traceChannels];
+		this.archive=this.options.traceMode==='all'?new AITournamentArchive(directory):null;
+		this.archiveError=null;this.saving=false;
+		this.aggregate=new AITournamentSummary();
+		this.previousTraceLimit=AITraceRecorder.limitBytes;
 		this.options.telemetry=options.telemetry!==false;
 		this.options.telemetryHistory=this.options.telemetry&&options.telemetryHistory===true;
 		this.latestTelemetry=null;
@@ -198,8 +244,15 @@ class AITournamentRunner
 			}
 			if(this.options.trace)
 			{
+				const previous=this.rows.find(r=>r.number===this.lastTraceGame);
+				if(previous?.trace?.exportStatus==='latest-only')previous.trace.exportStatus='replaced';
 				AITraceRecorder.reset();
-				for(const kind of ['strategy','tactics','events'])AITraceRecorder.set(kind,true);
+				AITraceRecorder.limitBytes=this.options.traceLimitMiB*1024*1024;
+				for(const kind of this.options.traceChannels)
+				{
+					AITraceRecorder.set(kind,true);
+					if(!AITraceRecorder.active())break;
+				}
 				this.lastTraceGame=c.number;
 			}
 			c.ready=true;
@@ -292,14 +345,65 @@ class AITournamentRunner
 			winner:winner?.name??null,winnerPlanner:winner?(winner.isIndependent?'independent':winner.aiControl.getStrategicPlannerName()):null,
 			rounds:c.ready?ScenarioEvents.roundIndex:0,durationMs:Math.round(performance.now()-c.started),
 			telemetry,...(c.telemetryError?{telemetryError:c.telemetryError}:{}),...(diagnostic?{diagnostic}:{}),...(stack?{stack}:{})};
+		if(this.options.trace)
+		{
+			const ownsTrace=this.lastTraceGame===c.number;
+			result.trace={...(ownsTrace?AITraceRecorder.metadata():{}),configuredChannels:[...this.options.traceChannels],
+				partial:!['completed','draw'].includes(status),exportStatus:ownsTrace&&AITraceRecorder.records.length?(this.archive?'pending':'latest-only'):'missing',file:null};
+		}
+		this.aggregate.add(result,c.telemetry?.points);
 		this.rows.push(result);
 		this.refresh();
 		const generation=this.generation;
 		this.transition=setTimeout(()=>{
 			this.transition=null;
-			if(this.active&&this.generation===generation)this.advance();
+			if(this.active&&this.generation===generation){if(this.archive)void this.saveAndAdvance(result,generation);else this.advance();}
 		},0);
 		return true;
+	}
+
+	// Keep the game frozen until the current trace is committed to disk.
+	static async saveAndAdvance(row,generation)
+	{
+		this.saving=true;this.refresh();
+		try
+		{
+			if(row.trace?.exportStatus==='pending')
+			{
+				const blob=AITraceRecorder.buildBlob({number:row.number,pairId:row.pairId,leg:row.leg,players:row.players,seed:row.seed,status:row.status,victoryCondition:row.victoryCondition});
+				row.trace.file=await this.archive.saveTrace(row,blob);
+				row.trace.exportStatus='saved';
+				AITraceRecorder.reset();this.lastTraceGame=null;
+			}
+			else if(row.trace?.exportStatus==='missing')
+			{
+				// A game that failed before startup has no trace of its own.
+				if(['completed','draw'].includes(row.status))throw new Error('No trace records for finished game '+row.number);
+			}
+		}
+		catch(error)
+		{
+			if(row.trace?.exportStatus==='pending')row.trace.exportStatus='failed';
+			this.archiveError='Trace export failed: '+String(error);
+			this.stopReason=this.stopReason||this.archiveError;
+		}
+		if(this.active&&this.generation===generation)
+		{
+			// Checkpoint the manifest between games; finalization writes final status.
+			if(!this.stopReason&&this.rows.length<this.options.games)
+			{
+				try{await this.archive.saveReport(this.report(),this.csv());}
+				catch(error){this.archiveError='Report export failed: '+String(error);this.stopReason=this.archiveError;}
+			}
+			this.saving=false;this.advance();
+		}
+	}
+
+	static async finalizeArchive()
+	{
+		try{await this.archive.saveReport(this.report(),this.csv());}
+		catch(error){this.archiveError='Final report export failed: '+String(error);}
+		finally{this.saving=false;this.refresh(true);}
 	}
 
 	static advance()
@@ -331,7 +435,10 @@ class AITournamentRunner
 			playersSettings=this.copy(this.playerSettings);
 			this.initial=null;this.current=null;
 			GameFlowWatchdog.setEnabled(this.watchdogEnabled);
+			AITraceRecorder.limitBytes=this.previousTraceLimit;
+			this.saving=!!this.archive;
 			this.refresh(true);
+			if(this.archive)void this.finalizeArchive();
 			return;
 		}
 		try{game.scene.start('GameScene',this.prepareGame());}
@@ -358,7 +465,12 @@ class AITournamentRunner
 			}
 			if(row.winnerPlanner==='independent')totals.independentWins++;
 		}
-		for(const p of Object.values(planners))p.winRateDecisive=(p.wins+p.losses?p.wins/(p.wins+p.losses):null);
+		for(const [id,p] of Object.entries(planners))
+		{
+			p.winRateDecisive=(p.wins+p.losses?p.wins/(p.wins+p.losses):null);
+			p.winRate=p.entries?p.wins/p.entries:null;p.lossRate=p.entries?p.losses/p.entries:null;p.drawRate=p.entries?p.draws/p.entries:null;
+			Object.assign(p,this.aggregate.metrics(id));
+		}
 		const pairedCompleted=new Set(this.rows.filter(r=>r.leg===2&&r.verifiedInitial&&['completed','draw'].includes(r.status)).filter(r=>
 			this.rows.some(a=>a.pairId===r.pairId&&a.leg===1&&['completed','draw'].includes(a.status))).map(r=>r.pairId)).size;
 		return {...totals,valid,pairedCompleted,planners,averageRounds:valid?rounds/valid:null,averageDurationMs:valid?duration/valid:null};
@@ -369,14 +481,15 @@ class AITournamentRunner
 		return {format:'chaos-ai-tournament-v1',startedAt:this.startedAt,exportedAt:new Date().toISOString(),
 			active:this.active,stopReason:this.stopReason,victoryCondition:this.victoryCondition,options:this.options,settings:this.settings,playerSettings:this.playerSettings,
 			rng:'ordinary unseeded gameplay; paired initial state only',summary:this.summary(),games:this.rows,
+			averageDynamics:this.aggregate.dynamics(),archiveFolder:this.archive?.name??null,archiveError:this.archiveError,
 			...(this.options.telemetryHistory&&this.latestTelemetry?{latestTelemetry:this.latestTelemetry.history()}:{})};
 	}
 
 	static csv()
 	{
-		const fields=['number','pairId','leg','initialStateId','verifiedInitial','map','seed','status','reason','victoryCondition','winner','winnerPlanner','rounds','durationMs','players','telemetry','telemetryError'];
+		const fields=['number','pairId','leg','initialStateId','verifiedInitial','map','seed','status','reason','victoryCondition','winner','winnerPlanner','rounds','durationMs','players','telemetry','telemetryError','traceFile','traceExportStatus','trace'];
 		const quote=v=>'"'+String(v??'').replaceAll('"','""')+'"';
-		return [fields.join(','),...this.rows.map(row=>fields.map(k=>quote(k==='players'||k==='telemetry'?JSON.stringify(row[k]):row[k])).join(','))].join('\r\n');
+		return [fields.join(','),...this.rows.map(row=>fields.map(k=>quote(k==='traceFile'?row.trace?.file:k==='traceExportStatus'?row.trace?.exportStatus:['players','telemetry','trace'].includes(k)?JSON.stringify(row[k]):row[k])).join(','))].join('\r\n');
 	}
 
 	static download(ext)
@@ -415,6 +528,16 @@ class AITournamentRunner
 		l.appendChild(input);panel.appendChild(l);return input;
 	}
 
+	static selectField(panel,label,values)
+	{
+		const l=document.createElement('label');
+		Object.assign(l.style,{display:'flex',justifyContent:'space-between',margin:'12px 0'});
+		l.appendChild(document.createTextNode(label));
+		const select=document.createElement('select');
+		for(const value of values){const o=document.createElement('option');o.value=String(value);o.textContent=String(value);select.appendChild(o);}
+		select.value=String(values[0]);l.appendChild(select);panel.appendChild(l);return select;
+	}
+
 	static button(panel,label,fn)
 	{
 		const b=document.createElement('button');b.textContent=label;b.onclick=fn;
@@ -433,7 +556,7 @@ class AITournamentRunner
 		this.button(this.panel,'Export CSV',()=>this.download('csv'));
 		this.traceButton=this.button(this.panel,'Export latest trace',()=>AITraceRecorder.export());
 		this.returnButton=this.button(this.panel,'Main menu',()=>{
-			if(this.active||this.cleanupFailed)return;
+			if(this.active||this.saving||this.cleanupFailed)return;
 			this.closePanel();game.scene.start('StartScene',{});
 		});
 		if(this.options.telemetry)this.telemetryView=new AITournamentTelemetryView(this.panel);
@@ -444,7 +567,7 @@ class AITournamentRunner
 	{
 		if(!this.panel)return;
 		const s=this.summary(),c=this.current;
-		const lines=[(this.active?'Running':'Finished')+' — '+this.rows.length+' / '+this.options.games+' games recorded',
+		const lines=[(this.saving?'Saving files…':this.active?'Running':'Finished')+' — '+this.rows.length+' / '+this.options.games+' games recorded',
 			...(this.active&&c&&!c.finished?['Game '+c.number+(c.pairId?' | pair '+c.pairId+' leg '+c.leg:'')+' | round '+(c.ready?ScenarioEvents.roundIndex:0)+' / '+this.options.maxRounds]:[]),
 			'Wins / losses / draws (per player entry)'];
 		for(const [id,p] of Object.entries(s.planners))
@@ -454,13 +577,26 @@ class AITournamentRunner
 		if(this.options.paired)lines.push('Verified finished pairs: '+s.pairedCompleted);
 		if(this.active&&c?.ready&&!c.finished)lines.push('Phase: '+(GameRunController.phase==='world'?'world':players[playerInd]?.name||GameRunController.phase));
 		if(c?.telemetryError)lines.push('Telemetry unavailable: '+c.telemetryError);
+		if(this.archive?.name)lines.push('Output: '+this.archive.name);
+		if(this.archiveError&&this.archiveError!==this.stopReason)lines.push(this.archiveError);
 		if(this.stopReason)lines.push(this.stopReason);
 		this.progress.textContent=lines.join('\n');
 		this.stopButton.disabled=!this.active||!!this.stopReason||this.rows.length>=this.options.games;
-		this.returnButton.disabled=this.active||this.cleanupFailed;
+		this.returnButton.disabled=this.active||this.saving||this.cleanupFailed;
 		this.traceButton.style.display=this.options.trace?'':'none';
 		this.traceButton.disabled=!this.lastTraceGame||!AITraceRecorder.records.length;
 		this.traceButton.textContent=this.lastTraceGame?'Export trace (game '+this.lastTraceGame+')':'Export latest trace';
+		if(!this.active)
+		{
+			this.telemetryView?.root.remove();this.telemetryView=null;
+			if(!this.summaryView)
+			{
+				this.panel.style.width='565px';
+				try{this.summaryView=new AITournamentSummaryView(this.panel,s,this.aggregate.dynamics());}
+				catch(error){console.warn('Tournament summary view failed:',error);}
+			}
+			return;
+		}
 		try{this.telemetryView?.render(this.latestTelemetry,this.active&&!!c?.ready&&!c.finished&&c.telemetry===this.latestTelemetry,forceTelemetry);}
 		catch(error)
 		{
@@ -469,5 +605,5 @@ class AITournamentRunner
 		}
 	}
 
-	static closePanel(){this.panel?.remove();this.panel=null;this.telemetryView=null;}
+	static closePanel(){this.panel?.remove();this.panel=null;this.telemetryView=null;this.summaryView=null;}
 }

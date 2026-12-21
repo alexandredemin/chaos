@@ -114,3 +114,7 @@ Base chaos(20261217-185129).zip, HEAD 205c881 (t2 tournament). Пользова�
 
 ## EXP-020 — T2.2 Player Settings / T2.3 Tournament Telemetry
 Base `chaos(20261217-210224).zip`, HEAD 7e3836f (t2_1_wizard_victory). Restored compact menu, separate settings page; no changes to planners, spell decks or victory. Added read-only collection from existing combat-value model and event bus; actual end-world sampling verified in production startTurn/endTurn/moveEntites with stub entities; partial finish, loss/summon/HP, pair reset, telemetry disabled, JSON/CSV and optional latest history. Menu uses real StartScene and BitmapText mock; Canvas renderer exercised with mock graphics context. 18 Node suites pass. Local Chromium launch attempted; wrapper exists but executable unavailable. Real rendering, playthrough and throughput comparison not performed.
+
+## EXP-021 — T2.3.1 Trace archive / T2.3.2 Tournament summary
+
+Base `chaos(20261218-214355).zip`, HEAD 50fd94b. 19 Node suites pass: production runner lifecycle with mock directory writer (wait for close, checkpoint/final manifest, stop, write failure, manual trace rescue, startup trace ownership, cap restore); actual trace JSON Blob, channels and truncation reason; independent online mean fixtures with swap, same planner, shorter games and partial/stopped exclusions. No real Chrome directory permission/write, final Canvas rendering or throughput measurement. S1.7.4b, combat and RNG unchanged.

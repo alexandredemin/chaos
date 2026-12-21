@@ -251,7 +251,7 @@ const StartScene = new Phaser.Class({
         this.playerSettingsMenu.show();
     },
 
-    startGame: function(tournamentOptions=null)
+    startGame: function(tournamentOptions=null,tournamentDirectory=null)
     {
         this.setPalyersSetting();
         let playersCount = 0;
@@ -277,7 +277,7 @@ const StartScene = new Phaser.Class({
             gameSettings.rules = this.settingsMenu.items[4].options[this.settingsMenu.items[4].optionInd].value;
         }
 
-        const data=tournamentOptions?AITournamentRunner.start(tournamentOptions):{};
+        const data=tournamentOptions?AITournamentRunner.start(tournamentOptions,tournamentDirectory):{};
         this.deleteAllMenu();
         startScene.scene.start('GameScene',data);
     },

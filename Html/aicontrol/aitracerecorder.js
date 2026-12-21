@@ -1,19 +1,19 @@
 // Opt-in, bounded diagnostic history. Never keep live Phaser objects or re-run a planner.
 const AITraceRecorder={
 	limitBytes:32*1024*1024,checkpointEvery:5,scene:null,flags:{strategy:false,tactics:false,events:false},
-	records:[],bytes:0,sequence:0,startedAt:null,stopReason:null,unsubscribe:null,previousGame:false,
+	records:[],bytes:0,sequence:0,startedAt:null,stopReason:null,unsubscribe:null,previousGame:false,recordedChannels:[],recordedLimitBytes:null,
 	enabled(kind){return this.scene!==null&&this.flags[kind]===true;},
 	active(){return this.flags.strategy||this.flags.tactics||this.flags.events;},
 	attach(scene)
 	{
 		this.detach();this.scene=scene;
-		if(this.records.length){this.previousGame=true;this.stopReason='previous game: export or clear history';}
+		if(this.records.length){this.previousGame=true;this.stopReason??='previous game: export or clear history';}
 		else this.reset();
 	},
 	detach(){this.stop('scene closed');this.scene=null;},
 	reset()
 	{
-		this.stop();this.records=[];this.bytes=0;this.sequence=0;this.startedAt=null;this.stopReason=null;this.previousGame=false;
+		this.stop();this.records=[];this.bytes=0;this.sequence=0;this.startedAt=null;this.stopReason=null;this.previousGame=false;this.recordedChannels=[];this.recordedLimitBytes=null;
 	},
 	stop(reason=null)
 	{
@@ -26,6 +26,8 @@ const AITraceRecorder={
 		if(!this.scene||!Object.hasOwn(this.flags,kind)||this.flags[kind]===!!value)return;
 		if(value&&(this.previousGame||this.stopReason==='size limit reached'))return;
 		const wasActive=this.active();this.flags[kind]=!!value;
+		if(value&&!this.recordedChannels.includes(kind))this.recordedChannels.push(kind);
+		if(value)this.recordedLimitBytes=this.limitBytes;
 		if(!wasActive&&value)
 		{
 			this.startedAt=this.startedAt||new Date().toISOString();this.stopReason=null;
@@ -135,15 +137,28 @@ const AITraceRecorder={
 		});
 		if(e.type==='round_ended'&&e.round%this.checkpointEvery===0)this.snapshot('periodic round checkpoint');
 	},
+	metadata()
+	{
+		return {channels:[...this.recordedChannels],stopReason:this.stopReason,recordCount:this.records.length,
+			recordBytes:this.bytes,limitBytes:this.recordedLimitBytes??this.limitBytes,
+			truncated:this.stopReason==='size limit reached'||!!this.stopReason?.startsWith('recording error:')};
+	},
+	buildBlob(tournament=null)
+	{
+		const header=JSON.stringify({format:'chaos-ai-trace-v1',startedAt:this.startedAt,exportedAt:new Date().toISOString(),
+			flags:{...this.flags},...this.metadata(),...(tournament?{tournament}:{})});
+		const parts=[header.slice(0,-1)+',"records":['];
+		for(let i=0;i<this.records.length;i++){if(i)parts.push(',\n');parts.push(this.records[i]);}
+		parts.push(']}');
+		return new Blob(parts,{type:'application/json'});
+	},
 	export()
 	{
 		if(!this.records.length)return false;
 		if(this.active())this.snapshot('export checkpoint');
 		try
 		{
-			const header=JSON.stringify({format:'chaos-ai-trace-v1',startedAt:this.startedAt,exportedAt:new Date().toISOString(),
-				flags:{...this.flags},stopReason:this.stopReason,recordCount:this.records.length,recordBytes:this.bytes,limitBytes:this.limitBytes});
-			const blob=new Blob([header.slice(0,-1)+',"records":[',this.records.join(',\n'),']}'],{type:'application/json'});
+			const blob=this.buildBlob();
 			const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='chaos-ai-trace-'+Date.now()+'.json';
 			document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);return true;
 		}

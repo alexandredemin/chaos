@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const root=path.join(__dirname,'..'),players=[],units=[],entities=[];
 let saveCalls=0,plannerGets=0,stepCalls=0,roll=0;
 const gameSettings={selectedMap:'handmade',spellDistrib:'random',magicPoints:300,showEnemyMoves:false,fogOfWar:false,rules:'standard'};
-const context=vm.createContext({console,TextEncoder,players,units,entities,gameSettings,playerInd:0,
+const context=vm.createContext({console,TextEncoder,Blob,players,units,entities,gameSettings,playerInd:0,
 	PlayerControl:{computer:'computer',human:'human'},map:{width:2,height:2},groundLayer:{layer:{data:[[{index:2},{index:2}],[{index:2},{index:2}]]}},
 	wallsLayer:{layer:{data:[[{index:1},null],[null,null]]}},objectLayer:{objects:[]},playerUsesFogOfWar:()=>false,
 	localStorage:{setItem(key,value){assert.equal(key,'savedGame');saveCalls++;JSON.parse(value);}},
@@ -63,3 +63,17 @@ Unit.prototype.addState.call(a,{name:'test'});assert(records().some(e=>e.type===
 Trace.finish(p1);assert(!Trace.active());assert.equal(Trace.stopReason,'game finished');assert(records().some(e=>e.type==='game_finished'&&e.data.winner.name==='one'));
 const n=Trace.records.length;Unit.prototype.atackTo.call(a,1,0,true);assert.equal(Trace.records.length,n);assert.equal(b.features.health,1);
 console.log('AI_TRACE_EVENTS_PASS: actual save builder, melee, fire, spell outcome, state and disabled hooks');
+
+async function checkTraceBlob()
+{
+	Trace.detach();Trace.attach({});Trace.reset();Trace.limitBytes=1024*1024;Trace.set('events',true);
+	Trace.limitBytes=Trace.bytes+1;Trace.append('too large',()=>({value:'overflow'}));assert(!Trace.active());
+	assert.equal(Trace.metadata().truncated,true);assert.equal(Trace.metadata().channels[0],'events');
+	const body=JSON.parse(await Trace.buildBlob({number:9}).text());
+	assert.equal(body.format,'chaos-ai-trace-v1');assert.equal(body.stopReason,'size limit reached');
+	assert.equal(body.tournament.number,9);assert.equal(body.recordCount,body.records.length);
+	assert(body.records.some(r=>r.type==='checkpoint'));assert.equal(body.channels[0],'events');
+	Trace.detach();Trace.attach({});assert.equal(Trace.metadata().truncated,true);
+	console.log('AI_TRACE_BLOB_PASS: real JSON blob, recorded channels, limit reason preserved across attach');
+}
+checkTraceBlob().catch(error=>{console.error(error);process.exitCode=1;});

@@ -36,7 +36,7 @@ class TileMap
 }
 const context=vm.createContext({
 	console:{log(){},warn(){},error(...a){calls.push(['error',...a]);}},
-	Date:TestDate,performance:{now:()=>now},setInterval:()=>1,clearInterval(){},
+	Blob,crypto:{randomUUID:()=> 'fixture-'+nextTimer},Date:TestDate,performance:{now:()=>now},setInterval:()=>1,clearInterval(){},
 	setTimeout(fn){const id=++nextTimer;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),
 	document:{hidden:false,body:new Element(),createElement:()=>new Element(),createTextNode:t=>t,addEventListener(){},removeEventListener(){}},
 	window:{addEventListener:(k,f)=>listeners.set(k,f),removeEventListener:(k,f)=>{if(listeners.get(k)===f)listeners.delete(k);}},
@@ -48,7 +48,8 @@ const context=vm.createContext({
 	playersSettings:[{name:'player 1',control:'computer',strategicPlanner:'graph174b'},{name:'player 2',control:null},{name:'player 3',control:'computer',strategicPlanner:'legacy'}],
 	players:[],entities:[],units:[],playerInd:0,arrows:[],wallOverlays:[],uiElements:[],selectedUnit:null,
 	PlaceSelector:{scene:null,places:[],icons:[]},AITest:{clearGuardOverlay(){this.guardOverlayObjects=[];}},AITopologyRuntime:{invalidate(){this.snapshot=null;}},
-	AIMessageBus:{nextId:1},AITraceRecorder:{records:[],reset(){this.records=[];this.flags=false;},set(){this.flags=true;this.records.push('trace');},active(){return !!this.flags;},enabled:()=>false,stop(){this.flags=false;},finish(){this.flags=false;}},
+	AIMessageBus:{nextId:1},AITraceRecorder:{records:[],limitBytes:33554432,reset(){this.records=[];this.flags=false;this.channels=[];},set(kind){this.flags=true;this.channels.push(kind);this.records.push('trace');},active(){return !!this.flags;},enabled:()=>false,stop(){this.flags=false;},finish(){this.flags=false;},
+		metadata(){return {channels:this.channels,recordCount:this.records.length,limitBytes:this.limitBytes,truncated:false};},buildBlob(tournament){return new Blob([JSON.stringify({tournament,records:this.records})]);}},
 	AIStrategicPlannerRegistry:{has:id=>['graph174b','legacy','graph173b'].includes(id)},
 	AIControl:class{constructor(p){this.player=p;this.id='legacy';}getStrategicPlannerName(){return this.id;}setStrategicPlanner(id){this.id=id;}getStrategicPlanner(){return {exportState:()=>({version:5}),restoreState(){}};}},
 	IndependentAIControl:class{getStrategicPlannerName(){return 'legacy';}},
@@ -59,7 +60,7 @@ const html=read('index.html');
 run(html.slice(html.indexOf('    function clone('),html.indexOf('    function shouldShowActionAnimation(')));
 run(html.slice(html.indexOf('    function buildGameSave('),html.indexOf('    function resize()')));
 run(html.slice(html.indexOf('    function startTurn()'),html.indexOf('    function resetInteractionScenario()')));
-for(const f of ['configs','autotilerules','scenarioevents','mapvisualsystem','entityfeatures','baseunit','unit','player','entity','item','flowwatchdog','gameruncontroller','gamescene','aicontrol/aithreat','aitournamenttelemetry','aitournamentrunner',
+for(const f of ['configs','autotilerules','scenarioevents','mapvisualsystem','entityfeatures','baseunit','unit','player','entity','item','flowwatchdog','gameruncontroller','gamescene','aicontrol/aithreat','aitournamenttelemetry','aitournamentarchive','aitournamentsummary','aitournamentrunner',
 	'mapgeneration/mapgenerationconfig','maptemplates/skirmish_arena','mapgeneration/zonegraph','mapgeneration/dungeongenerator','mapgeneration/mapautotiler','mapgeneration/mapcontentgenerator','mapgenerator'])run(read('Html/'+f+'.js'));
 const R=run('AITournamentRunner'),W=run('GameFlowWatchdog'),C=run('GameRunController'),S=run('ScenarioEvents'),G=run('GameScene');
 const initialPlayers=plain(context.playersSettings),initialSettings=plain(context.gameSettings);
@@ -265,3 +266,52 @@ C.phase='boundary';context.playerInd=0;run('startTurn()');
 assert.equal(calls.filter(x=>x==='victory popup').length,popupCount+1);
 assert.equal(C.phase,'finished');assert.notEqual(storage.get('savedGame'),'ordinary-save');
 console.log('AI_TOURNAMENT_PASS: generated-map save/load parity, paired swaps, wizard-only victory, surviving armies, neutral exclusion, three-player and ordinary victory, no autosave, stop/error/timeout, scene generations, result statistics');
+
+// Simulated File System Access API with a gated close and explicit disk errors.
+async function archiveTests()
+{
+	const files=new Map();let rejectWrites=false,releaseTrace=null,gateTrace=true;
+	const directory=(prefix='')=>({name:'fixture-folder',async getDirectoryHandle(name){return directory(prefix+name+'/');},
+		async getFileHandle(name){return {async createWritable(){let data;return {
+			async write(blob){if(rejectWrites)throw new Error('disk denied');data=await blob.text();},
+			async close(){if(gateTrace&&name.startsWith('game_'))await new Promise(r=>releaseTrace=r);files.set(prefix+name,data);},
+			async abort(){}
+		};}};}});
+	const drain=async()=>{for(let i=0;i<100;i++)await new Promise(r=>setImmediate(r));};
+	const traceOpts={...opts,games:2,paired:false,trace:true,traceMode:'all',traceChannels:['strategy','events'],traceLimitMiB:64};
+	assert(R.validate(traceOpts,initialPlayers));
+	assert(R.validate({...traceOpts,traceChannels:[]},initialPlayers,directory()));
+	context.playersSettings=plain(initialPlayers);
+	data=R.start(traceOpts,directory());assert(launch(data,111));
+	assert.equal(context.AITraceRecorder.limitBytes,64*1024*1024);
+	R.complete('draw','fixture');tickTransition();await drain();
+	assert(R.saving);assert.equal(R.current.number,1);assert.equal(R.rows[0].trace.exportStatus,'pending');
+	assert(releaseTrace);gateTrace=false;releaseTrace();await drain();
+	assert(!R.saving);assert.equal(R.current.number,2);assert.equal(R.rows[0].trace.exportStatus,'saved');
+	assert.equal(context.AITraceRecorder.records.length,0);
+	assert(launch(data,222));R.stop();tickTransition();await drain();
+	assert(!R.active&&!R.saving);assert.equal(context.AITraceRecorder.limitBytes,33554432);
+	const paths=[...files.keys()],manifest=JSON.parse(files.get(paths.find(p=>p.endsWith('summary.json'))));
+	assert.equal(manifest.active,false);assert.equal(manifest.games[1].trace.partial,true);
+	assert.equal(manifest.summary.valid,1);assert.equal(manifest.summary.planners.legacy.drawRate,1);
+	assert.equal(manifest.averageDynamics.legacy[0].games,1);
+	for(const row of manifest.games)
+	{
+		const file=paths.find(p=>p.endsWith(row.trace.file));
+		assert(file);assert.equal(JSON.parse(files.get(file)).tournament.number,row.number);
+		assert.deepEqual(row.trace.configuredChannels,['strategy','events']);
+	}
+	assert(paths.some(p=>p.endsWith('summary.csv')));
+	// Failed trace write: stop with valid outcome, keep trace in RAM for manual rescue.
+	rejectWrites=true;data=R.start(traceOpts,directory());assert(launch(data,333));
+	R.complete('draw','fixture');tickTransition();await drain();
+	assert(!R.active&&!R.saving);assert.equal(R.rows.length,1);assert.equal(R.rows[0].status,'draw');
+	assert.equal(R.rows[0].trace.exportStatus,'failed');assert(context.AITraceRecorder.records.length);
+	assert.match(R.archiveError,/failed/);assert.match(R.stopReason,/Trace export failed/);
+	// A startup failure cannot mislabel the previous game's trace.
+	rejectWrites=false;data=R.start({...traceOpts,traceMode:'latest'});assert(launch(data,444));
+	R.complete('draw','fixture');tickTransition();R.fail('startup failed');tickTransition();
+	assert.equal(R.rows[1].trace.exportStatus,'missing');assert.equal(R.lastTraceGame,1);
+	console.log('AI_TOURNAMENT_ARCHIVE_PASS: gated disk close, manifests, stop, failure rescue, trace ownership, cap restore');
+}
+archiveTests().catch(error=>{console.error(error);process.exitCode=1;});
