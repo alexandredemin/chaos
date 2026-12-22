@@ -512,7 +512,7 @@ class Unit extends BaseUnit
         this.features.attackPoints--;
         if(this.features.attackPoints < 0)this.features.attackPoints = 0;
         // A committed attack (including a miss) breaks the movement-only sequence.
-        if(this.player.control!==PlayerControl.human)this.player.aiControl?.resetMoveHistory?.(this);
+        if(this.player.control!==PlayerControl.human)this.player.aiControl?.resetMoveHistory?.(this,'attack');
         let enemyUnit = getUnitAtMap(mapX, mapY);
         let damaged = false;
         let killed = false;

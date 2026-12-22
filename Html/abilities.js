@@ -318,7 +318,7 @@ class FireAbility extends UnitAbility
     atack()
     {
         this.unit.features.abilityPoints--;
-        if(this.target&&!this.target.died&&this.target.player!==this.unit.player&&this.unit.player.control!==PlayerControl.human)this.unit.player.aiControl?.resetMoveHistory?.(this.unit);
+        if(this.target&&!this.target.died&&this.target.player!==this.unit.player&&this.unit.player.control!==PlayerControl.human)this.unit.player.aiControl?.resetMoveHistory?.(this.unit,'fire');
         if(this.target != null)
         {
             if(this.target.player.control === PlayerControl.computer && this.unit.player !== this.target.player && this.target.player.aiControl)
@@ -530,7 +530,7 @@ class GasAbility  extends UnitAbility
                     // Reset only for an intrinsically useful gas attack, even if every hit misses.
                     if(this.unit.player.control!==PlayerControl.human&&this.unit.player.aiControl&&
                         new AIPlannerMatrixAdapter({ai:this.unit.player.aiControl,unit:this.unit}).gasSetupWeight([this.unit.mapX,this.unit.mapY])>AI_MATRIX_EPS)
-                        this.unit.player.aiControl.resetMoveHistory(this.unit);
+                        this.unit.player.aiControl.resetMoveHistory(this.unit,'gas');
                 }
                 if(this.targets.length > 0)
                 {
@@ -578,7 +578,7 @@ class WebAbility extends UnitAbility
         web.setPositionFromMap(this.unit.mapX, this.unit.mapY);
         web.start();
         entities.push(web);
-        if(this.unit.player.control!==PlayerControl.human)this.unit.player.aiControl?.resetMoveHistory?.(this.unit);
+        if(this.unit.player.control!==PlayerControl.human)this.unit.player.aiControl?.resetMoveHistory?.(this.unit,'web');
         if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('events'))AITraceRecorder.record('events','web_created',()=>({unitId:this.unit.id,pos:[web.mapX,web.mapY]}));
         this.stop(this.unit);
         return true;
@@ -664,7 +664,7 @@ class JumpAbility extends UnitAbility
     {
         if(this.target != null)
         {
-            if(!this.target.died&&this.target.player!==this.unit.player&&this.unit.player.control!==PlayerControl.human)this.unit.player.aiControl?.resetMoveHistory?.(this.unit);
+            if(!this.target.died&&this.target.player!==this.unit.player&&this.unit.player.control!==PlayerControl.human)this.unit.player.aiControl?.resetMoveHistory?.(this.unit,'jump');
             let damaged = false;
             let killed = false;
             if(Math.random() <= this.unit.config.abilities.jump.config.damage/(this.unit.config.abilities.jump.config.damage + this.target.getCurrentFeatures().defense))

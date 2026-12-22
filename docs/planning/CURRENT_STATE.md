@@ -1,4 +1,4 @@
-# Текущий срез — T2.4 DeveloperTools / AI Tournament / S1.7.4b frozen baseline
+# Текущий срез — Tactical Correctness / S1.7.4b frozen strategic baseline
 
 База T1: `chaos(20261216-201820).zip`, HEAD `666ffbb` (S1.7.4b). По ручным наблюдениям S1.6 захватывал зоны без продолжения, общая assembly вызывала обратное движение передовых групп. D014/D015.
 
@@ -24,11 +24,13 @@ T2 (AI-045, INF-D004, EXP-018): F2 Developer Mode на странице выбо
 
 T2.2/T2.3 (INF-D007, EXP-020, base 7e3836f): компактный PlayersMenu, optional Player Settings с сохранением planner по слоту, developer tournament только на второй странице. Отдельный collector/view `aitournamenttelemetry.js`: snapshots round0/после world phase/partial final, два Canvas графика count/strength, losses/summon counters, wizard HP и combat activity без trace, per-game aggregate JSON/CSV, optional latest round history. 18 Node suites; реальный browser smoke и оценка throughput открыты. T2.3.1/T2.3.2 (INF-D008, EXP-021): opt-in автоматический trace archive по партиям, выбор каналов и cap, итоговые проценты/средние и online average dynamics. T2.4 (INF-D009, EXP-022): единый DeveloperTools (F2 session mode, default OFF, available=false для release), отдельные DevConsole/DevGameControl, centralized scene/keyboard/tournament hooks, watchdog diagnostics opt-in; AsyncGuard и core GameRunController остаются runtime. Исправлен folder picker (видимая диагностика, независимый Choose folder). S1.7.4b и tactical policy не изменены.
 
+Tactical Correctness (AI-061, CORE-D010, EXP-023): точные MOVE/JUMP effects Web/Glue, явный ESCAPE без displacement, согласованный local path и enemy mobility, special action flag до конца player turn, после него нет Forced Progress и voluntary traffic override, сравнение ROOT/score; расширенный opt-in Tactics trace с альтернативами и actual action result. T2.4 пользователь подтвердил работу инструмента/выгрузки. 21 Node suite; реальный Phaser playthrough и A/B ещё открыты. Стратегия S1.7.4b, tactical coefficients, tournament и gameplay rules неизменны.
+
 ## Далее
 
-- Проверить T2.4 в реальном браузере, folder picker, F2 OFF/ON, паузу, telemetry on/off и обычную игру; сравнивать только результаты с одинаковым victoryCondition. AI Benchmark (AI-057, equal decks, fixed summon sequence; позже fixed army/scripted reinforcements) по отдельному согласованию. Сейчас обычные случайные колоды и выбор заклинаний сохранены; paired starts — часть T2. WIZARDLESS/CLEANUP (AI-047) остаётся open для обычной игры и multiplayer; не блокирует дуэльный wizard-victory benchmark.
+- T2.4 базовая выгрузка подтверждена пользователем; дополнительных улучшений Tournament пока не планировать; сравнивать только результаты с одинаковым victoryCondition. AI Benchmark (AI-057, equal decks, fixed summon sequence; позже fixed army/scripted reinforcements) по отдельному согласованию. Сейчас обычные случайные колоды и выбор заклинаний сохранены; paired starts — часть T2. WIZARDLESS/CLEANUP (AI-047) остаётся open для обычной игры и multiplayer; не блокирует дуэльный wizard-victory benchmark.
 - S1.7.4b — frozen strategic baseline. AI-060 (Adaptive Offensive Operations, в том числе SUPPORT) только отдельный эксперимент после Tournament & Benchmark. Не менять score/лимиты сейчас.
-- Tactical Correctness: actual Web/Glue resource effects vs heuristic route cost; post-action replanning, forced progress и трассировка alternative/root danger.
+- Проверить Tactical Correctness в реальных боях с Tactics trace, особенно Web/Glue, attack→retreat и action_result/forcedProgress; затем Defensive Tactics.
 - Defensive Tactics: AI-042 slots, AI-050 HOLD/GUARD/INTERCEPT, choke/room-aware defense, WEB value. После этого повторная оценка baseline.
 - Specialized Operations без отдельного перехвата управления войсками (RAID/HARASS/INFECTION/AMBUSH); group coordination, S2, headless позже.
 

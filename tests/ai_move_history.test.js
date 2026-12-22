@@ -25,9 +25,9 @@ assert(plan([2,2]).moveCycleRejected>0);
 // Replanning and pass stage changes must not clear the history.
 ai.passStage=2;assert.equal(ai.findMacroMovePath(u,[3,2]),null);assert(!plan([3,2]).actions.some(a=>a.type==='move'&&a.to[0]===3));
 // A rejected attack doesn't consume a combat action; an actual miss does.
-u.onCallback=()=>{};u.atackTo(5,2,false);assert.equal(ai.findMacroMovePath(u,[3,2]),null);
+u.onCallback=()=>{};u.atackTo(5,2,false);assert.equal(u.aiControl.tacticalSpecialAction,undefined);assert.equal(ai.findMacroMovePath(u,[3,2]),null);
 const foe={mapX:5,mapY:2,player:enemy,config:{name:'enemy',features:{move:2,health:3}},features:{health:3,strength:1,defense:1},getCurrentFeatures(){return this.features;}};units.push(foe);
-vm.runInContext('Math.random=()=>.99',context);u.atackTo(5,2,true);assert.equal(foe.features.health,3);assert.deepEqual([...ai.moveHistory(u)],['4,2']);
+vm.runInContext('Math.random=()=>.99',context);u.atackTo(5,2,true);assert.equal(u.aiControl.tacticalSpecialAction,'attack');assert.equal(foe.features.health,3);assert.deepEqual([...ai.moveHistory(u)],['4,2']);
 assert(ai.findMacroMovePath(u,[2,2]));assert(plan([2,2]).actions.some(a=>a.type==='move'&&a.to[0]===2));
 // Ability canceled vs spent AP, and new turn reset.
 step(3,2);u._aiAbilityStartAP=1;u.features.abilityPoints=1;u.endAbility();assert.equal(ai.findMacroMovePath(u,[4,2]),null);

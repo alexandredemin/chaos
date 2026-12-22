@@ -67,3 +67,7 @@ D021/EXP-015: отдельный `graph174b` без HOLD/CAPTURE cap, 4a сох�
 ## AI-060 — Adaptive Offensive Operations (предложение, отложено до AI-045/AI-057)
 S1.7.4b фиксируем без изменения стратегической policy; CONTINUE/SUPPORT/ABORT тестировать отдельным A/B после Tournament & Benchmark.
 Trace 1797280480201: CLEANUP Z4 раунды40–71, assigned30→13, required29.17→59.5, застревание у двери и накопление резервов в HOLD. Переоценивать readiness/progress/ETA, сравнивать CONTINUE/SUPPORT/ABORT без перетасовки старых TF. Отдельно coordinated combat (узкие проходы, скорости members), locked-door accessibility и initiative/score только после A/B; не входят в AI-059.
+
+
+## AI-061 — Tactical Correctness (реализовано; игровой тест открыт)
+CORE-D010/EXP-023: local MOVE/JUMP/ESCAPE Web/Glue vs global heuristic route cost; enemy one-turn mobility; actual action flag, Forced Progress until first non-JUMP special action, post-action ROOT honest score, opt-in Tactics alternatives/actual result. Проверить реальные баталии с Legacy/Graph, в т.ч. узкий проход с Web, успешное/неуспешное освобождение, Bat attack→retreat→STOP, repeated beneficial attack, MOVE_TO/assembly до действия. AI-042/050, AI-057/060 и group tactics не входят.

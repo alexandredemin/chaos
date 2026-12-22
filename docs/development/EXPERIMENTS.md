@@ -122,3 +122,8 @@ Base `chaos(20261218-214355).zip`, HEAD 50fd94b. 19 Node suites pass: production
 ## EXP-022 — T2.4 + folder picker hotfix
 
 Base `chaos(20261221-202220).zip`, HEAD 3d0089b. User confirms final report works; native directory click no visible response. Existing button disabled until two flags and AbortError swallowed; actual local failure cause unconfirmed. Hotfix direct click, auto-enable both flags, near-button pending/error message. 20 Node suites: actual setup callback with mock picker success/cancel/security/insecure, existing archive lifecycle, F2 single gate/scene/hotkey routing, pause and tournament lock, override cleanup, runtime timeout recovery with watchdog off, real DevConsole DOM/hooks with stubs. Chromium wrapper present but binary unavailable; no real browser picker or Phaser playthrough. No AI policy changes.
+
+
+## EXP-023 — Tactical Correctness
+
+Base `chaos(20261222-183058).zip`, HEAD 1612894 (developer tools). Пользователь подтвердил достаточность Tournament; правило Forced Progress только до первого действительно выполненного non-JUMP special action, после этого честный score включая ROOT. Подтверждённая причина Web/Glue — actual onStepIn исчерпывает MOVE и onStepOut не перемещает даже при break, старый Beam считал остаток weighted distance/optimistic frontier. Исправлены local paths, explicit ESCAPE, JUMP landing, one-turn enemy danger и trap cache. Новая диагностика позволяет проверить гипотезу EXP-016 о повторном приближении Bat; причинность из старых trace не доказана. 21 Node suite, actual Unit/Entity/Ability methods and callback stubs, no real Phaser playthrough or tournament strength/throughput benchmark. Global route cost, strategy, RNG, profile coefficients and DeveloperTools UI unchanged.

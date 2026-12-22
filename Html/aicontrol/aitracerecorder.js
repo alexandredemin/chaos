@@ -1,7 +1,7 @@
 // Opt-in, bounded diagnostic history. Never keep live Phaser objects or re-run a planner.
 const AITraceRecorder={
 	limitBytes:32*1024*1024,checkpointEvery:5,scene:null,flags:{strategy:false,tactics:false,events:false},
-	records:[],bytes:0,sequence:0,startedAt:null,stopReason:null,unsubscribe:null,previousGame:false,recordedChannels:[],recordedLimitBytes:null,
+	records:[],bytes:0,sequence:0,startedAt:null,stopReason:null,unsubscribe:null,previousGame:false,recordedChannels:[],recordedLimitBytes:null,pendingTactical:new Map(),
 	enabled(kind){return this.scene!==null&&this.flags[kind]===true;},
 	active(){return this.flags.strategy||this.flags.tactics||this.flags.events;},
 	attach(scene)
@@ -17,7 +17,7 @@ const AITraceRecorder={
 	},
 	stop(reason=null)
 	{
-		this.unsubscribe?.();this.unsubscribe=null;
+		this.unsubscribe?.();this.unsubscribe=null;this.pendingTactical.clear();
 		for(const kind of Object.keys(this.flags))this.flags[kind]=false;
 		if(reason&&this.startedAt&&!this.stopReason)this.stopReason=reason;
 	},
@@ -37,6 +37,7 @@ const AITraceRecorder={
 			this.unsubscribe=ScenarioEvents.on('*',e=>this.onEvent(e));
 		}
 		if(wasActive||this.active())this.append('settings',()=>({flags:{...this.flags}}));
+		if(kind==='tactics'&&!value)this.pendingTactical.clear();
 		if(!this.active())this.stop('paused');
 	},
 	// Producers run only when the corresponding channel is enabled. Fail closed, not into gameplay.
@@ -71,7 +72,8 @@ const AITraceRecorder={
 	action(a)
 	{
 		return a?{type:a.type,label:a.label,to:a.to,targetId:a.target?.id??null,blockerId:a.blocker?.id??null,
-			score:a.score,cost:a.cost,costMove:a.costMove,costAP:a.costAP,costAttack:a.costAttack}:null;
+			score:a.score,cost:a.cost,costMove:a.costMove,costAP:a.costAP,costAttack:a.costAttack,
+			weightedCost:a.weightedCost,path:a.path,via:a.via,expected:a.expected}:null;
 	},
 	snapshot(reason)
 	{
@@ -103,14 +105,74 @@ const AITraceRecorder={
 				alternatives:plans.map(compact),...(offensiveFeasibility?{offensiveFeasibility}:{})};
 		});
 	},
+	// Only retain the best explored plan per first action; never serialize a beam or rerun it.
+	observeTactical(planner,root)
+	{
+		if(!this.enabled('tactics'))return null;
+		const recorder=this,byFirst=new Map(),weights=planner.getProfileWeights(),state=s=>({
+			pos:[s.x,s.y],move:s.move,ap:s.ap,attackPoints:s.attackPoints,dead:s.terminal&&s.lastAction==='jump'
+		});
+		const key=s=>{
+			const a=s.actions[0];return a?JSON.stringify([a.type,a.to,a.target?.id,a.via]):'STOP';
+		};
+		const describe=s=>{
+			const progress=planner.goalProgressAt(s.x,s.y),danger=planner.positionDangerAt(s.x,s.y),
+				goal=weights.goal*progress,offense=weights.offense*s.actionScore,dangerCost=weights.danger*danger,
+				position=planner.endPositionScore(s);
+			return{plan:s.actions.map(a=>recorder.action(a)),end:state(s),score:planner.finalScore(s),
+				parts:{progress,danger,actionUtility:s.actionScore,goal,offense,dangerCost,
+					terminalAdjustment:position-(goal-dangerCost),position}};
+		};
+		const safe=fn=>(...args)=>{
+			if(!recorder.enabled('tactics'))return;
+			try{return fn(...args);}
+			catch(error){console.warn('AI tactical trace stopped:',error);recorder.stop('recording error: '+String(error));}
+		};
+		return{
+			expect:safe((a,s)=>{a.expected=state(s);}),
+			consider:safe((s,score,admissible)=>{
+				if(!s.actions.length)return;
+				const k=key(s),prev=byFirst.get(k);
+				if(!prev||score>prev.score)byFirst.set(k,{s,score,admissible});
+			}),
+			finish:safe((best,bestProgress,forcedProgress)=>{
+				const chosen=key(best),alternatives=[...byFirst.values()].filter(e=>key(e.s)!==chosen)
+					.sort((a,b)=>b.score-a.score).slice(0,3).map(e=>({...describe(e.s),guardAdmissible:e.admissible}));
+				return{specialAction:planner.specialAction,weights,root:describe(root),chosen:describe(best),alternatives,
+					forcedProgress:{...forcedProgress,bestProgress:bestProgress?(bestProgress===best?{selected:true,score:planner.finalScore(bestProgress)}:describe(bestProgress)):null}};
+			})
+		};
+	},
 	tactical(ai,u,order,goal,profile,result,testOverride,reason=null)
 	{
 		return this.record('tactics','tactical_decision',()=>({unit:this.unit(u),planner:ai.getStrategicPlannerName(),passStage:ai.passStage,
 			order:this.order(order),goal,profile,test:!!testOverride,reason,score:result?.score,moveCycleRejected:result?.moveCycleRejected,
 			plan:(result?.actions||[]).map(a=>this.action(a)),selected:this.action(result?.actions?.[0]),
-			end:result?.best?{pos:[result.best.x,result.best.y],move:result.best.move,ap:result.best.ap,actionScore:result.best.actionScore}:null}));
+			end:result?.best?{pos:[result.best.x,result.best.y],move:result.best.move,ap:result.best.ap,actionScore:result.best.actionScore,attackPoints:result.best.attackPoints}:null,diagnostics:result?.diagnostics}));
 	},
-	dispatch(u,a,status,reason=null,decisionId=null,singleStep=false){this.record('tactics','action_dispatch',()=>({unitId:u.id,player:this.player(u.player),decisionId,singleStep,action:this.action(a),status,reason}));},
+	dispatch(u,a,status,reason=null,decisionId=null,singleStep=false)
+	{
+		if(!this.enabled('tactics'))return;
+		if(status==='attempt'&&decisionId!=null&&a?.expected)
+			this.pendingTactical.set(u.id,{decisionId,type:a.type,expected:a.expected});
+		this.record('tactics','action_dispatch',()=>({unitId:u.id,player:this.player(u.player),decisionId,singleStep,action:this.action(a),status,reason}));
+		if(status==='rejected')this.completeTacticalAction(u,status,reason);
+	},
+	completeTacticalAction(u,status='resolved',reason=null)
+	{
+		if(!this.enabled('tactics'))return;
+		const pending=this.pendingTactical.get(u.id);if(!pending)return;
+		this.pendingTactical.delete(u.id);
+		this.record('tactics','action_result',()=>{
+			const actual={pos:[u.mapX,u.mapY],move:u.features.move,ap:u.features.abilityPoints,
+				attackPoints:u.features.attackPoints,dead:!!u.died};
+			const e=pending.expected,matches=e.pos.join(',')===actual.pos.join(',')&&e.move===actual.move&&
+				e.ap===actual.ap&&e.attackPoints===actual.attackPoints&&e.dead===actual.dead;
+			return{unitId:u.id,player:this.player(u.player),decisionId:pending.decisionId,actionType:pending.type,status,reason,
+				expected:e,actual,matches,trapRemaining:!u.died&&!!AICellPolicy.assess(u,u.mapX,u.mapY).movementTrap,
+				specialAction:u.aiControl?.tacticalSpecialAction||null};
+		});
+	},
 	orderChange(u,before,after)
 	{
 		this.record('strategy','order_changed',()=>({unitId:u.id,player:this.player(u.player),pos:[u.mapX,u.mapY],before:this.order(before),after:this.order(after)}));

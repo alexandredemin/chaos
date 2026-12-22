@@ -24,9 +24,13 @@ class AICellPolicy
         if(x<0||y<0||x>=map.width||y>=map.height)return{blocked:true,reason:'bounds',movePenalty:0,slotPenalty:0};
         const wall=wallsLayer.getTileAt(x,y);
         if(wall?.properties?.collides===true)return{blocked:true,reason:'wall',movePenalty:0,slotPenalty:0};
-        let movePenalty=0,slotPenalty=0;
+        let movePenalty=0,slotPenalty=0,movementTrap=false;
         for(const entity of Entity.getEntitiesAtMap(x,y)||[])
         {
+            // Only Web/Glue consume the whole MOVE budget on entry and block exit.
+            // Other weighted terrain costs are not a physical movement lock.
+            if(entity.config?.name==='glue_blob'||(entity.config?.name==='web'&&!this.immune(unit,'web')))
+                movementTrap=true;
             const damageType=this.damageType(entity);
             if(damageType!=null)
             {
@@ -54,7 +58,16 @@ class AICellPolicy
             const explicit=entity.features?.aiSlotPenalty??entity.config?.features?.aiSlotPenalty;
             if(Number.isFinite(explicit))slotPenalty+=Math.max(0,explicit);
         }
-        return{blocked:false,reason:null,movePenalty,slotPenalty};
+        return{blocked:false,reason:null,movePenalty,slotPenalty,movementTrap};
+    }
+
+    // Current-turn movement cannot expand through a cell whose onStepOut
+    // attempts to break the trap instead of moving. Long routes still use transitionCost.
+    static tacticalTransitionCost(unit,fromX,fromY,toX,toY,options={})
+    {
+        const from=options.policyAt?options.policyAt(fromX,fromY):this.assess(unit,fromX,fromY);
+        if(from.movementTrap)return null;
+        return this.transitionCost(unit,fromX,fromY,toX,toY,options);
     }
 
     /**

@@ -22,12 +22,11 @@ class AIPlannerMatrixAdapter
 	build(state)
 	{
 		return this.withState(state,unit => {
-			const data=this.ai.getMultiSourceDistanceMap(unit,[[state.x,state.y]],{trackParents:true,onCell:cell=>{
+			const data=this.ai.getMultiSourceDistanceMap(unit,[[state.x,state.y]],{trackParents:true,tacticalMove:true,maxDist:Math.max(1,state.move),onCell:cell=>{
 				if(state.visited?.has(cell.join(','))){if(cell[0]!==state.x||cell[1]!==state.y)this.planner.moveCycleRejected++;return false;}
 				return this.ai.canMacroMoveThroughCell(unit,cell[0],cell[1]);
 			}}),dmap=data.distances;
 			let places=this.ai.getAvailableCells(dmap,unit,null,true).filter(p=>p.dist>=0&&p.dist<=state.move);
-			places.push(...this.frontierEntries(state,unit,dmap,places));
 			if(!places.some(p=>p.cell[0]===state.x&&p.cell[1]===state.y)) places.unshift({cell:[state.x,state.y],dist:0});
 			const gDMap=this.planner.goalMap;
 			this.ai.computeDistMatrix(unit,places,this.planner.goal,gDMap);
@@ -36,7 +35,10 @@ class AIPlannerMatrixAdapter
 			for(const p of places)
 			{
 				if(p.webWeight==null)p.webWeight=0;
-				const remainingMove=Math.max(0,state.move-p.dist);
+				// Weighted distance ranks routes; only physical steps consume MOVE.
+				p.path=this.planner.movementPath(state,p.cell,data.parents)||[];
+				p.remainingMove=p.path.length&&AICellPolicy.assess(unit,...p.cell).movementTrap?0:Math.max(0,state.move-p.path.length);
+				const remainingMove=p.remainingMove;
 				p.attackScore=this.attackSetupWeight(p.cell,{...state,move:remainingMove});
 				p.fireWeight=state.ap>0?this.fireSetupWeight(p.cell):0;
 				p.gasWeight=state.ap>0?this.gasSetupWeight(p.cell):0;
@@ -52,40 +54,6 @@ class AIPlannerMatrixAdapter
 			}
 			return{dmap,gDMap,places,parents:data.parents};
 		});
-	}
-
-	// Add only the one-step weighted-cost frontier around cells reachable with one move left.
-	frontierEntries(state,unit,dmap,reachablePlaces)
-	{
-		if(state.move<=0)return[];
-		const startCost=dmap[state.y][state.x],maxInnerCost=state.move-1,frontier=new Map();
-		// A frontier attempt is needed when the unit STARTS a turn on Web/Glue:
-		// it may free itself despite weighted exit cost > current MOVE.
-		// After ENTERING Web/Glue in this turn, onStepIn() ends movement; do not
-		// offer unreachable frontier actions from those intermediate cells.
-		if(AICellPolicy.assess(unit,state.x,state.y).movePenalty<=0)return[];
-		for(const p of reachablePlaces)
-		{
-			if(p.cell[0]!==state.x||p.cell[1]!==state.y)continue;
-			if(p.dist<0||p.dist>maxInnerCost)continue;
-			for(let y=p.cell[1]-1;y<=p.cell[1]+1;y++)for(let x=p.cell[0]-1;x<=p.cell[0]+1;x++)
-			{
-				if((x===p.cell[0]&&y===p.cell[1])||x<0||x>=map.width||y<0||y>=map.height)continue;
-				const weightedDist=dmap[y][x]>=0?dmap[y][x]-startCost:-1,k=x+':'+y;
-				if(weightedDist<0||weightedDist<=state.move||frontier.has(k))continue;
-				const wall=wallsLayer.getTileAt(x,y);
-				if(wall!=null&&wall.properties['collides']===true)continue;
-				const occupant=getUnitAtMap(x,y);
-				if(occupant!=null&&occupant!==unit&&!occupant.died)continue;
-				if(AICellPolicy.assess(unit,x,y).blocked)continue;
-
-				// Weighted path cost is heuristic. Physically this cell is one legal step from p.
-				// Consume all simulated movement conservatively; the macro executor walks to the frontier
-				// cell physically and replans only after the MOVE action ends.
-				frontier.set(k,{cell:[x,y],dist:state.move,weightedDist,frontierEntry:true,frontierFrom:[p.cell[0],p.cell[1]]});
-			}
-		}
-		return[...frontier.values()];
 	}
 
 	hasAbility(type)
@@ -106,7 +74,7 @@ class AIPlannerMatrixAdapter
 
 	attackSetupWeight(cell,state)
 	{
-		if(state.attackPoints<=0||state.move<=0)return 0;
+		if(state.attackPoints<=0||state.move<=0||AICellPolicy.assess(this.unit,...cell).movementTrap)return 0;
 		let best=0;
 		for(const e of this.knownEnemies())
 			if(Math.abs(e.mapX-cell[0])<=1&&Math.abs(e.mapY-cell[1])<=1)
@@ -155,7 +123,7 @@ class AIActionSafety
 {
 	static admissible(a)
 	{
-		return ['move','traffic_request'].includes(a.type)||Number.isFinite(a.score)&&(a.type==='jump'&&!a.terminal?a.score>=0:a.score>AI_MATRIX_EPS);
+		return ['move','escape','traffic_request'].includes(a.type)||Number.isFinite(a.score)&&(a.type==='jump'&&!a.terminal?a.score>=0:a.score>AI_MATRIX_EPS);
 	}
 
 	static jumpAllowed(ai,unit,to)
@@ -185,8 +153,38 @@ class AIMoveActionProvider extends AITurnActionProvider
 	{
 		if(state.lastAction==='move'||state.move<=0)return[];
 		return ctx.moveCandidates
-			.map(c=>({type:'move',to:[c.x,c.y],cost:c.dist,sources:c.sources,label:'MOVE('+c.x+','+c.y+')'}))
+			.map(c=>({type:'move',to:[c.x,c.y],path:c.path,cost:c.path.length,weightedCost:c.dist,remainingMove:c.remainingMove,sources:c.sources,label:'MOVE('+c.x+','+c.y+')'}))
 			.filter(a=>a.cost>0&&a.cost<=state.move);
+	}
+}
+
+// A trapped unit may try to break Web/Glue. The engine consumes MOVE
+// but never displaces it, regardless of the random escape result.
+class AIEscapeActionProvider extends AITurnActionProvider
+{
+	getActions(state,ctx)
+	{
+		const unit=this.planner.unit,mark='escape@'+state.x+':'+state.y;
+		if(state.used.has(mark)||!AICellPolicy.assess(unit,state.x,state.y).movementTrap)return[];
+		const action={type:'escape',cost:state.move,mark,label:'ESCAPE'};
+		// Use a real legal step/attack attempt, so no extra player action is invented.
+		if(state.move>0)
+		{
+			for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)
+			{
+				if(!dx&&!dy)continue;
+				const x=state.x+dx,y=state.y+dy;
+				if(AICellPolicy.assess(unit,x,y).blocked)continue;
+				const occupant=getUnitAtMap(x,y);
+				if(!occupant||occupant===unit||occupant.died)return[{...action,via:'move',to:[x,y]}];
+			}
+			const target=ctx.knownEnemies.find(e=>state.attackPoints>0&&Math.max(Math.abs(e.mapX-state.x),Math.abs(e.mapY-state.y))===1);
+			if(target)return[{...action,via:'attack',target,to:[target.mapX,target.mapY]}];
+		}
+		// Jumping out also attempts to break the trap and spends AP on failure.
+		// It is not a displacement or a combat action in that case.
+		const landing=new AIJumpActionProvider(this.planner).landingCells(state,ctx,true).find(c=>!c.occupant);
+		return landing?[{...action,via:'jump',to:[landing.x,landing.y],costAP:1}]:[];
 	}
 }
 
@@ -197,7 +195,7 @@ class AITrafficRequestActionProvider extends AITurnActionProvider
 	getActions(state)
 	{
 		const planner=this.planner,unit=planner.unit;
-		if(state.actions.length||state.move<=0)return[];
+		if(state.actions.length||state.move<=0||AICellPolicy.assess(unit,state.x,state.y).movementTrap)return[];
 		if(state.x!==unit.mapX||state.y!==unit.mapY)return[];
 		if(planner.rootGoalDistance<0)return[];
 		const options=[];
@@ -224,7 +222,7 @@ class AIAttackActionProvider extends AITurnActionProvider
 {
 	getActions(state,ctx)
 	{
-		if(state.attackPoints<=0||state.move<=0)return[];
+		if(state.attackPoints<=0||state.move<=0||AICellPolicy.assess(this.planner.unit,state.x,state.y).movementTrap)return[];
 		const out=[],u=this.planner.unit;
 		for(const e of ctx.knownEnemies)
 		{
@@ -301,9 +299,9 @@ class AIWebActionProvider extends AITurnActionProvider
 
 class AIJumpActionProvider extends AITurnActionProvider
 {
-	landingCells(state,ctx)
+	landingCells(state,ctx,escapeAttempt=false)
 	{
-		const a=ctx.adapter.getAbility('jump');if(a==null||state.ap<=0)return[];
+		const a=ctx.adapter.getAbility('jump');if(a==null||state.ap<=0||(!escapeAttempt&&AICellPolicy.assess(this.planner.unit,state.x,state.y).movementTrap))return[];
 		const r=a.config.range,r2=r*r,out=[];
 		const minX=Math.max(0,state.x-r),maxX=Math.min(map.width-1,state.x+r),minY=Math.max(0,state.y-r),maxY=Math.min(map.height-1,state.y+r);
 		for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++)
@@ -323,6 +321,7 @@ class AIJumpActionProvider extends AITurnActionProvider
 	{
 		const a=ctx.adapter.getAbility('jump');if(a==null)return null;
 		const terminal=!!(cell.occupant&&cell.occupant.player!==this.planner.unit.player),post={...state,x:cell.x,y:cell.y,ap:Math.max(0,state.ap-1)};
+		if(AICellPolicy.assess(this.planner.unit,cell.x,cell.y).movementTrap)post.move=0;
 		const actionUtility=terminal?AICombatValue.expectedDamageValue(cell.occupant,a.config.damage)-AICombatValue.unitValue(this.planner.unit):0;
 		const attack=terminal?AICombatValue.expectedDamageValue(cell.occupant,a.config.damage):ctx.adapter.attackSetupWeight([cell.x,cell.y],post);
 		const fire=!terminal&&post.ap>0?ctx.adapter.fireSetupWeight([cell.x,cell.y]):0;
@@ -371,7 +370,7 @@ class AIJumpActionProvider extends AITurnActionProvider
 		for(const p of ctx.matrices.places)
 		{
 			if(p.dist<=0||p.dist>state.move)continue;
-			const test={...state,x:p.cell[0],y:p.cell[1],move:state.move-p.dist};
+			const test={...state,x:p.cell[0],y:p.cell[1],move:p.remainingMove};
 			const candidates=this.jumpCandidates(test,{...ctx,profile:ctx.profile});
 			const best=candidates.slice().sort((a,b)=>b.totalUtility-a.totalUtility)[0];
 			if(best)result.push({x:p.cell[0],y:p.cell[1],score:best.totalUtility,source:'JUMP'});
@@ -400,7 +399,9 @@ class AITurnPlanner
 		const assignment=this.orderType==='guard'?AIOrder.state(this.order)?.assignment:null;
 		this.guardPressure=assignment&&assignment.components?Math.max(0,Math.min(1,assignment.components.pressure||0)):0;
 		this.adapter=new AIPlannerMatrixAdapter(this);
-		this.providers=[new AIMoveActionProvider(this),new AIAttackActionProvider(this),new AIFireActionProvider(this),new AIGasActionProvider(this),new AIWebActionProvider(this),new AIJumpActionProvider(this)];
+		this.specialAction=this.unit.aiControl?.tacticalSpecialAction||null;
+		this.traceTactics=opts.traceTactics===true;
+		this.providers=[new AIMoveActionProvider(this),new AIEscapeActionProvider(this),new AIAttackActionProvider(this),new AIFireActionProvider(this),new AIGasActionProvider(this),new AIWebActionProvider(this),new AIJumpActionProvider(this)];
 		this.trafficFallback=new AITrafficRequestActionProvider(this);
 		this.matrixCache=new Map();this._terminalPositionScore=null;this.moveCycleRejected=0;
 		// Goal progress is a GEOMETRIC heuristic, not a real movement order.
@@ -469,6 +470,7 @@ class AITurnPlanner
 		{const bestProfile=this.informativeBest(ctx.matrices.places,key,state);if(bestProfile)add(bestProfile,bestProfile[key],label);}
 		for(const provider of this.providers)for(const c of provider.getMoveCandidates(state,ctx)||[]){const p=this.adapter.placeAt(ctx.matrices,c.x,c.y);if(p)add(p,c.score,c.source);}
 		const by=new Map();for(const c of raw){const k=c.x+':'+c.y;if(!by.has(k))by.set(k,{x:c.x,y:c.y,dist:c.dist,sources:[]});const v=by.get(k);if(!v.sources.includes(c.source))v.sources.push(c.source);}
+		for(const c of by.values()){const p=this.adapter.placeAt(ctx.matrices,c.x,c.y);c.path=p.path;c.remainingMove=p.remainingMove;}
 		const arr=[...by.values()];arr.sort((a,b)=>{const pa=this.adapter.placeAt(ctx.matrices,a.x,a.y),pb=this.adapter.placeAt(ctx.matrices,b.x,b.y);return(pb?.[this.profile+'Score']??-Infinity)-(pa?.[this.profile+'Score']??-Infinity)||a.dist-b.dist;});
 		return arr.slice(0,this.maxMoveCandidates);
 	}
@@ -506,20 +508,22 @@ class AITurnPlanner
 			if(a.type==='move')
 			{
 				// Check every intermediate cell of the simulated macro, not only its endpoint.
-				const path=this.movementPath(state,a.to,ctx.matrices.parents);
-				if(!path||path.some(k=>n.visited.has(k))){this.moveCycleRejected++;continue;}
+				const path=a.path?.map(c=>c.join(','));
+				if(!path?.length||path.some(k=>n.visited.has(k))){this.moveCycleRejected++;continue;}
 				for(const k of path)n.visited.add(k);
-				n.x=a.to[0];n.y=a.to[1];n.move=Math.max(0,n.move-a.cost);
+				n.x=a.to[0];n.y=a.to[1];n.move=a.remainingMove;
 			}
+			else if(a.type==='escape'){n.move=0;n.ap-=a.costAP||0;n.used.add(a.mark);}
 			else if(a.type==='attack'){if(n.move<=0||n.attackPoints<=0)continue;n.move=Math.max(0,n.move-a.costMove);n.attackPoints=Math.max(0,n.attackPoints-a.costAttack);n.actionScore+=a.score||0;}
 			else if(a.type==='traffic_request')n.terminal=true;
-			else{if((a.costAP||0)>n.ap)continue;n.ap-=a.costAP||0;n.actionScore+=a.score||0;if(a.to){n.x=a.to[0];n.y=a.to[1];}if(a.mark)n.used.add(a.mark);if(a.terminal)n.terminal=true;}
+			else{if((a.costAP||0)>n.ap)continue;n.ap-=a.costAP||0;n.actionScore+=a.score||0;if(a.to){n.x=a.to[0];n.y=a.to[1];if(a.type==='jump'&&AICellPolicy.assess(this.unit,n.x,n.y).movementTrap)n.move=0;}if(a.mark)n.used.add(a.mark);if(a.terminal)n.terminal=true;}
 			// Combat actions reset history; a traffic request is not a combat action.
 			if(a.type==='jump'&&!a.terminal)
 			{
 				const key=n.x+','+n.y;if(n.visited.has(key)){this.moveCycleRejected++;continue;}n.visited.add(key);
 			}
 			else if(['attack','fire','gas','web','jump'].includes(a.type))n.visited=new Set([n.x+','+n.y]);
+			if(this.traceObserver&&state.actions.length===0)this.traceObserver.expect(a,n);
 			out.push(n);
 		}
 		return out;
@@ -532,7 +536,7 @@ class AITurnPlanner
 		while(k!==start)
 		{
 			if(k<0||path.length>=parents.length)return null;
-			path.push(k%W+','+((k/W)|0));k=parents[k];
+			path.push([k%W,(k/W)|0]);k=parents[k];
 		}
 		return path.reverse();
 	}
@@ -545,10 +549,10 @@ class AITurnPlanner
 
 	isGuardAdmissibleState(state)
 	{
-		if(this.orderType!=='guard'||state==null||!state.actions||state.actions.length===0)return true;
+		if(this.specialAction||this.orderType!=='guard'||state==null||!state.actions||state.actions.length===0)return true;
 		if(state.actionScore>AI_MATRIX_EPS)return true;
 		// Pure GUARD movement must make real path progress toward the assigned slot.
-		// Sideways/retreat moves are allowed only as part of a useful combat sequence.
+		// Before a real special action, sideways/retreat requires useful combat.
 		return this.goalProgressAt(state.x,state.y)>AI_MATRIX_EPS;
 	}
 
@@ -558,7 +562,7 @@ class AITurnPlanner
 		// Last-resort request must be executable even if its endpoint does not
 		// itself make progress: it asks an ally to free the next cell.
 		if(!state.actions.every(a=>AIActionSafety.admissible(a)))return false;
-		if(state.actions[0].type==='traffic_request')return true;
+		if(state.actions[0].type==='traffic_request'||state.actions[0].type==='escape')return true;
 		if(state.actionScore>AI_MATRIX_EPS)return true;
 		return this.goalProgressAt(state.x,state.y)>AI_MATRIX_EPS;
 	}
@@ -567,11 +571,14 @@ class AITurnPlanner
 	{
 		this.matrixCache.clear();this._terminalPositionScore=null;this.moveCycleRejected=0;
 		const root=this.rootState();let best=root,bestProgress=null,bestGuard=root,beam=[root];
+		this.traceObserver=this.traceTactics&&typeof AITraceRecorder!=='undefined'?AITraceRecorder.observeTactical(this,root):null;
 		const consider=s=>
 		{
-			if(this.finalScore(s)>this.finalScore(best))best=s;
-			if(this.isProgressState(s)&&(bestProgress==null||this.finalScore(s)>this.finalScore(bestProgress)))bestProgress=s;
-			if(this.isGuardAdmissibleState(s)&&this.finalScore(s)>this.finalScore(bestGuard))bestGuard=s;
+			const score=this.finalScore(s),admissible=this.isGuardAdmissibleState(s);
+			if(score>this.finalScore(best))best=s;
+			if(this.isProgressState(s)&&(bestProgress==null||score>this.finalScore(bestProgress)))bestProgress=s;
+			if(admissible&&score>this.finalScore(bestGuard))bestGuard=s;
+			this.traceObserver?.consider(s,score,admissible);
 		};
 
 		for(let depth=0;depth<this.maxDepth;depth++)
@@ -588,16 +595,21 @@ class AITurnPlanner
 		if(this.orderType==='guard')best=bestGuard;
 
 		// ROOT means "hold position". A committed order must not deadlock forever merely
-		// because every advancing option is risky. GUARD is committed to its coordinator slot,
-		// but negative goal-progress movement is filtered above unless it performs useful combat.
-		if(best.actions.length===0&&this.isCommittedOrder()&&bestProgress!=null)best=bestProgress;
-		// Only an actual HOLD can ask an ally to yield. An ordinary tactical action
-		// always wins, even if MOVE candidates existed but were not selected.
-		if(best.actions.length===0)
+		// because every advancing option is risky. Once a special action has actually
+		// been performed, ROOT competes normally regardless of the order.
+		const forcedAllowed=!this.specialAction&&this.isCommittedOrder();
+		const forcedApplied=best.actions.length===0&&forcedAllowed&&bestProgress!=null;
+		if(forcedApplied)best=bestProgress;
+		// Voluntary traffic fallback must not override an honest post-action STOP.
+		// Incoming mandatory yield is handled by the traffic controller separately.
+		if(best.actions.length===0&&!this.specialAction)
 		{
 			const request=this.trafficFallback.getActions(root)[0];
 			if(request)best={...root,actions:[request],lastAction:request.type,terminal:true};
 		}
-		return{best,score:this.finalScore(best),actions:best.actions,moveCycleRejected:this.moveCycleRejected};
+		const diagnostics=this.traceObserver?.finish(best,bestProgress,{allowed:forcedAllowed,applied:forcedApplied,
+			reason:this.specialAction?'special action already performed':!this.isCommittedOrder()?'uncommitted order':forcedApplied?'committed order; ROOT had better or equal score':'not needed or no progress'});
+		this.traceObserver=null;
+		return{best,score:this.finalScore(best),actions:best.actions,moveCycleRejected:this.moveCycleRejected,diagnostics};
 	}
 }

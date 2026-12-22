@@ -131,6 +131,7 @@ class AIControl
 		for(const unit of this.player.units) if(unit&&unit.aiControl)
 		{
 			unit.aiControl.macroMove=null;
+			unit.aiControl.tacticalSpecialAction=null;
 			this.resetMoveHistory(unit);
 		}
 		this.threatSystem.startTurn();
@@ -220,6 +221,8 @@ class AIControl
             y:unit ? unit.mapY : null
         });
 
+		if(!unit.aiControl?.macroMove&&typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics'))
+			AITraceRecorder.completeTacticalAction(unit);
 		if(unit.died)
 		{
             this.clearMacroMove(unit);
@@ -267,7 +270,7 @@ class AIControl
         if(AIOrder.is(currentOrder,'move_to')&&this.navigator.reached(unit,currentOrder))
         {
             if(this.completeMoveToOrder(unit,currentOrder))
-                {if(unit.aiControl)unit.aiControl.macroMove=null;}
+                this.clearMacroMove(unit);
         }
 
         // Unit.onCallback() fires after every physical tile step. Keep following the
@@ -390,7 +393,12 @@ class AIControl
 
 	clearMacroMove(unit)
 	{
-		if(unit && unit.aiControl) unit.aiControl.macroMove = null;
+		if(unit && unit.aiControl)
+		{
+			if(unit.aiControl.macroMove&&typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics'))
+				AITraceRecorder.completeTacticalAction(unit);
+			unit.aiControl.macroMove = null;
+		}
 	}
 
 	// Real movement history survives replanning and traffic passes until a committed action.
@@ -400,9 +408,12 @@ class AIControl
 		return history?.has(key)?history:new Set([...(history||[]),key]);
 	}
 
-	resetMoveHistory(unit)
+	resetMoveHistory(unit,action=null)
 	{
-		this.ensureUnitAIControl(unit).moveHistory=new Set([unit.mapX+','+unit.mapY]);
+		const ai=this.ensureUnitAIControl(unit);
+		ai.moveHistory=new Set([unit.mapX+','+unit.mapY]);
+		// Record real actions only, never hypothetical plans or spent AP alone.
+		if(action&&action!=='jump')ai.tacticalSpecialAction=action;
 	}
 
 	recordPhysicalMove(unit,fromX,fromY,toX,toY)
@@ -439,23 +450,40 @@ class AIControl
 		if(target==null)return null;
 		const occupant=getUnitAtMap(target[0],target[1]);
 		if(occupant&&occupant!==unit)return null;
-		// When already trapped in Web/Glue, one physical escape attempt is valid
-		// even though its modeled exit cost may exceed the current movement budget.
-		// Otherwise every macro route must be executable WITHIN the movement budget.
-		const trapped=AICellPolicy.assess(unit,unit.mapX,unit.mapY).movePenalty>0,history=this.moveHistory(unit);
+		// A current-turn route cannot pass through a movement trap.
+		const history=this.moveHistory(unit);
 		const result=AIPathfinder.findPath(unit,[unit.mapX,unit.mapY],target,{
-			maxSteps:trapped?Math.min(1,unit.features.move):Math.max(0,unit.features.move),
-			maxCost:trapped?Infinity:Math.max(0,unit.features.move),
+			maxSteps:Math.max(0,unit.features.move),maxCost:Math.max(0,unit.features.move),
 			canEnter:(x,y)=>!history.has(x+','+y)&&this.canMacroMoveThroughCell(unit,x,y),
 			occupantAt:(x,y)=>getUnitAtMap(x,y),
-			occupantCost:()=>Math.max(1,unit.config?.features?.move||1)
+			occupantCost:()=>Math.max(1,unit.config?.features?.move||1),
+			transitionCost:(fx,fy,tx,ty,opts)=>AICellPolicy.tacticalTransitionCost(unit,fx,fy,tx,ty,opts)
 		});
 		return result?result.cells:null;
 	}
 
-	startMacroMove(unit,target)
+	// Validate the full simulated route before dispatch, including all intermediate cells.
+	validMacroMovePath(unit,target,path)
 	{
-		const ai=this.ensureUnitAIControl(unit),path=this.findMacroMovePath(unit,target);
+		if(!path?.length||path.length>unit.features.move||path.at(-1).join(',')!==target?.join(','))return false;
+		let x=unit.mapX,y=unit.mapY,cost=0;const visited=new Set(this.moveHistory(unit));
+		for(const [nx,ny] of path)
+		{
+			const key=nx+','+ny;
+			if(visited.has(key)||Math.max(Math.abs(nx-x),Math.abs(ny-y))!==1||AICellPolicy.assess(unit,x,y).movementTrap)return false;
+			const edge=this.macroMoveCellCost(unit,nx,ny,x,y);
+			if(edge==null||(cost+=edge)>unit.features.move)return false;
+			visited.add(key);x=nx;y=ny;
+		}
+		const occupant=getUnitAtMap(x,y);
+		return !occupant||occupant===unit||occupant.died;
+	}
+
+	startMacroMove(unit,target,plannedPath=null)
+	{
+		const ai=this.ensureUnitAIControl(unit);
+		// Execute the same route as the simulated first action; recompute only if stale.
+		const path=this.validMacroMovePath(unit,target,plannedPath)?plannedPath:this.findMacroMovePath(unit,target);
 		if(path==null||path.length===0||path.length>unit.features.move)return false;
 		ai.macroMove={target:[target[0],target[1]],path,pathIndex:0};
 		return this.continueMacroMove(unit);
@@ -465,7 +493,7 @@ class AIControl
 	{
 		const ai=unit&&unit.aiControl,move=ai?ai.macroMove:null;
 		if(move==null)return false;
-		if(unit.died||unit.features.move<=0||(unit.mapX===move.target[0]&&unit.mapY===move.target[1]))
+		if(unit.died||unit.features.move<=0||AICellPolicy.assess(unit,unit.mapX,unit.mapY).movementTrap||(unit.mapX===move.target[0]&&unit.mapY===move.target[1]))
 		{
 			this.clearMacroMove(unit);
 			return false;
@@ -740,11 +768,12 @@ class AIControl
             else this.pass();
             return;
         }
-        const planner=new AITurnPlanner(this,unit,mainGoal,{...this.tacticalPlannerOptions,profile,order});
+        const traceTactics=typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics');
+        const planner=new AITurnPlanner(this,unit,mainGoal,{...this.tacticalPlannerOptions,profile,order,traceTactics});
         const result = planner.plan();
         const action = result.actions && result.actions.length ? result.actions[0] : null;
         const testTag=testOverride?' [TEST]':'';
-        const traceDecisionId=typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics')
+        const traceDecisionId=traceTactics
             ?AITraceRecorder.tactical(this,unit,order,mainGoal,profile,result,testOverride,action?null:'no progressing tactical action'):null;
 
         if(action == null)
@@ -794,7 +823,30 @@ class AIControl
             }
 
             case 'move':
-                if(!this.startMacroMove(unit,action.to)) fail();
+                if(!this.startMacroMove(unit,action.to,action.path)) fail();
+                return;
+
+            case 'escape':
+                if(!AICellPolicy.assess(unit,unit.mapX,unit.mapY).movementTrap){retry();return;}
+                if(action.via==='jump'&&!getUnitAtMap(...action.to)&&AIActionSafety.jumpAllowed(this,unit,action.to))
+                {
+                    unit.aiControl.action={typeName:'jump',params:{position:{x:action.to[0],y:action.to[1]}}};
+                    if(!unit.startAbility('jump')){unit.aiControl.action=null;fail();}
+                    return;
+                }
+                if(action.via==='move'&&Math.max(Math.abs(action.to[0]-unit.mapX),Math.abs(action.to[1]-unit.mapY))===1&&
+                    !AICellPolicy.assess(unit,...action.to).blocked&&unit.canStepTo(action.to[0]-unit.mapX,action.to[1]-unit.mapY))
+                {
+                    unit.stepTo(...action.to);
+                    return;
+                }
+                if(action.via==='attack'&&action.target&&!action.target.died&&Math.max(Math.abs(action.target.mapX-unit.mapX),Math.abs(action.target.mapY-unit.mapY))===1&&
+                    this.isUnitKnown(action.target)&&unit.canAtackTo(action.target.mapX-unit.mapX,action.target.mapY-unit.mapY))
+                {
+                    unit.atackTo(action.target.mapX,action.target.mapY);
+                    return;
+                }
+                fail();
                 return;
 
             case 'attack':
@@ -831,7 +883,7 @@ class AIControl
 
             case 'jump':
             {
-                if(!AIActionSafety.jumpAllowed(this,unit,action.to)){fail();return;}
+                if(AICellPolicy.assess(unit,unit.mapX,unit.mapY).movementTrap||!AIActionSafety.jumpAllowed(this,unit,action.to)){fail();return;}
                 unit.aiControl.action = {typeName:'jump',params:{position:{x:action.to[0],y:action.to[1]}}};
                 if(!unit.startAbility('jump')){unit.aiControl.action=null;fail();}
                 return;
@@ -1316,7 +1368,8 @@ class AIControl
      * Use reverse mode for goal-distance gradients and approaching HOLD entrances.
      *
      * options:
-     *   reverse (default false), maxDist (0=unlimited), onEntity, onUnit,
+     *   reverse (default false), maxDist (0=unlimited), tacticalMove (forward current-turn only),
+     *   onEntity, onUnit,
      *   onCell, penaltyMap, riskPenalty(x,y,fromX,fromY),
      *   occupantAt(x,y), occupantCost(occupant,x,y),
      *   canEnter(x,y) (search-domain restriction).
@@ -1331,6 +1384,7 @@ class AIControl
     {
         const width=map.width,height=map.height,size=width*height;
         const {reverse=false,maxDist=0,onEntity=null,onUnit=null,onCell=null,penaltyMap=null,canEnter=null,riskPenalty=null,occupantCost=null}=options;
+        const edgeCost=options.tacticalMove?AICellPolicy.tacticalTransitionCost:AICellPolicy.transitionCost;
         const dist=new Float64Array(size),sourceIndex=new Int32Array(size);
         dist.fill(Infinity);sourceIndex.fill(-1);
         const parents=options.trackParents?new Int32Array(size).fill(-1):null;
@@ -1381,7 +1435,7 @@ class AIControl
                 const fromX=reverse?nx:current.x,fromY=reverse?ny:current.y;
                 const destX=reverse?current.x:nx,destY=reverse?current.y:ny;
                 if(onCell&&onCell([nx,ny])===false)continue;
-                const edge=AICellPolicy.transitionCost(unit,fromX,fromY,destX,destY,{
+                const edge=edgeCost.call(AICellPolicy,unit,fromX,fromY,destX,destY,{
                     policyAt,entitiesAt:entityAt,occupantAt,
                     onEntity,onUnit,penaltyMap,riskPenalty,canEnter,occupantCost
                 });
@@ -1775,7 +1829,7 @@ class AIControl
                 (!AIOrder.state(order).assemblyKey||AIOrder.state(old).areaVersion===AIOrder.state(order).areaVersion)));
         if(!same)
         {
-            ai.macroMove=null;
+            this.clearMacroMove(unit);
             if(this.guardCoordinator&&(AIOrder.is(old,'guard')||type==='guard'))this.guardCoordinator.invalidate();
             if(this.holdCoordinator&&(AIOrder.is(old,'hold')||type==='hold'))this.holdCoordinator.groups.clear();
         }
@@ -1839,14 +1893,14 @@ class AIControl
         {
             if(ai.order&&typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('strategy'))AITraceRecorder.orderChange(unit,ai.order,null);
             ai.order=null;
-            ai.macroMove=null;
+            this.clearMacroMove(unit);
             return;
         }
         const old=ai.order,newType=AIOrder.normalizeType(order);
         const newReason=newType==='engage'&&order!=='engage'?order:null;
         const sameOrder=AIOrder.type(old)===newType&&AIOrder.target(old)===target&&AIOrder.reason(old)===newReason&&
             (newType!=='move_to'||String(AIOrder.targetPos(old))===String(targetPos));
-        if(!sameOrder)ai.macroMove=null;
+        if(!sameOrder)this.clearMacroMove(unit);
         const keepState=sameOrder&&typeof old==='object'?old.state:{};
         ai.order=AIOrder.create(order,target,targetPos,{
             reason:newReason,profile:sameOrder&&typeof old==='object'?old.profile:'auto',
