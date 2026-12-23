@@ -154,9 +154,37 @@ const AITraceRecorder={
 	{
 		if(!this.enabled('tactics'))return;
 		if(status==='attempt'&&decisionId!=null&&a?.expected)
-			this.pendingTactical.set(u.id,{decisionId,type:a.type,expected:a.expected});
+		{
+			if(this.pendingTactical.has(u.id))this.completeTacticalAction(u,'interrupted','superseded by next dispatch');
+			this.pendingTactical.set(u.id,{decisionId,type:a.type,expected:a.expected,player:this.player(u.player),
+				round:ScenarioEvents.roundIndex,activePlayer:ScenarioEvents.activeTurnPlayerInd});
+		}
 		this.record('tactics','action_dispatch',()=>({unitId:u.id,player:this.player(u.player),decisionId,singleStep,action:this.action(a),status,reason}));
 		if(status==='rejected')this.completeTacticalAction(u,status,reason);
+	},
+	completeMacroMove(u,reason)
+	{
+		const pending=this.pendingTactical.get(u.id);
+		if(pending?.type!=='move')return;
+		const reached=pending.expected.pos[0]===u.mapX&&pending.expected.pos[1]===u.mapY;
+		this.completeTacticalAction(u,reached?'resolved':'interrupted',reached?null:reason);
+	},
+	finishTacticalTurn(player)
+	{
+		const index=players.indexOf(player);
+		for(const [id,pending] of this.pendingTactical)
+		{
+			if(pending.player?.index!==index)continue;
+			const u=player.units.find(u=>u?.id===id);
+			if(u&&pending.type==='move')this.completeMacroMove(u,'turn ended before destination');
+			else if(u)this.completeTacticalAction(u,'interrupted','turn ended before callback');
+			else
+			{
+				this.pendingTactical.delete(id);
+				this.record('tactics','action_result',()=>({unitId:id,player:pending.player,decisionId:pending.decisionId,
+					actionType:pending.type,status:'interrupted',reason:'unit removed before callback',expected:pending.expected,actual:null,matches:null}));
+			}
+		}
 	},
 	completeTacticalAction(u,status='resolved',reason=null)
 	{
@@ -164,12 +192,16 @@ const AITraceRecorder={
 		const pending=this.pendingTactical.get(u.id);if(!pending)return;
 		this.pendingTactical.delete(u.id);
 		this.record('tactics','action_result',()=>{
+			// Never compare resources refreshed in a later player turn with the old prediction.
+			if(pending.round!==ScenarioEvents.roundIndex||pending.activePlayer!==ScenarioEvents.activeTurnPlayerInd)
+				return{unitId:u.id,player:pending.player,decisionId:pending.decisionId,actionType:pending.type,
+					status:'interrupted',reason:'turn changed before callback',expected:pending.expected,actual:null,matches:null};
 			const actual={pos:[u.mapX,u.mapY],move:u.features.move,ap:u.features.abilityPoints,
 				attackPoints:u.features.attackPoints,dead:!!u.died};
 			const e=pending.expected,matches=e.pos.join(',')===actual.pos.join(',')&&e.move===actual.move&&
 				e.ap===actual.ap&&e.attackPoints===actual.attackPoints&&e.dead===actual.dead;
 			return{unitId:u.id,player:this.player(u.player),decisionId:pending.decisionId,actionType:pending.type,status,reason,
-				expected:e,actual,matches,trapRemaining:!u.died&&!!AICellPolicy.assess(u,u.mapX,u.mapY).movementTrap,
+				expected:e,actual,matches:status==='interrupted'?null:matches,trapRemaining:!u.died&&!!AICellPolicy.assess(u,u.mapX,u.mapY).movementTrap,
 				specialAction:u.aiControl?.tacticalSpecialAction||null};
 		});
 	},

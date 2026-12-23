@@ -22,6 +22,8 @@ const entityConfigs = {
         sprite: 'web',
         scale: 0.15,
         features: {
+            movementTrap: true,
+            movementTrapImmunity: 'web',
             health: 1,
             blocksLOS: true,
             strength: 3,
@@ -36,6 +38,7 @@ const entityConfigs = {
         sprite: 'glue_blob',
         scale: 0.15,
         features: {
+            movementTrap: true,
             health: 2,
             blocksLOS: true,
             strength: 3,

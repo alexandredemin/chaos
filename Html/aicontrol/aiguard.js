@@ -3,7 +3,7 @@
 
 
 // Computes one shared GuardScore field around a guarded unit.
-// It is intentionally frozen for the AI turn; mid-turn it is rebuilt only when the guarded unit moves.
+// It is intentionally frozen for the AI turn; mid-turn it is rebuilt when the guarded unit moves or a slot becomes invalid.
 class AIGuardEvaluator
 {
 	constructor(ai,target,config=AI_GUARD_CONFIG,guards=[])
@@ -192,7 +192,7 @@ class AIGuardEvaluator
 		{
 			const occupant=getUnitAtMap(cell.x,cell.y);
 			if(occupant!=null&&!occupant.died&&!guardSet.has(occupant))continue;
-			const policies=[...guardSet].map(unit=>AICellPolicy.assess(unit,cell.x,cell.y)).filter(p=>!p.blocked);
+			const policies=[...guardSet].map(unit=>AICellPolicy.assess(unit,cell.x,cell.y)).filter(p=>p.slotAllowed);
 			if(!policies.length)continue;
 			const baseScore=this.scoreAt(cell.x,cell.y);
 			// Use the cheapest eligible defender for the global slot pool; individual
@@ -293,17 +293,19 @@ class AIGuardCoordinator
 		const target=AIOrder.target(order);
 		if(target==null||target.died)return null;
 		let group=this.groups.get(target);
-		if(group==null||this.anchorMoved(group,target))group=this.rebuildGroup(target);
+		const trapSignature=AICellPolicy.movementTrapSignature();
+		if(group==null||this.anchorMoved(group,target)||(group.trapSignature!==trapSignature&&[...group.assignments.values()].some(a=>!a||a.fallback))||
+			[...group.assignments].some(([u,a])=>a&&!AICellPolicy.slotAllowed(u,a.x,a.y)))group=this.rebuildGroup(target);
 		this.pruneAssignments(group,target);
-		let assignment=group.assignments.get(unit)||null;
-		if(assignment==null)
+		if(!group.assignments.has(unit))
 		{
 			// The effective guard set may change outside the normal turn lifecycle (notably AITest).
 			// Rebuild once so slot selection/diversity includes the new guard instead of assigning
 			// a fallback current-position goal from a stale group.
 			group=this.rebuildGroup(target);
-			assignment=group.assignments.get(unit)||this.assignMissingUnit(group,unit);
+			if(!group.assignments.has(unit))this.assignMissingUnit(group,unit);
 		}
+		const assignment=group.assignments.get(unit)||null;
 		AIOrder.state(order).assignment=assignment?{...assignment}:null;
 		return assignment;
 	}
@@ -328,7 +330,13 @@ class AIGuardCoordinator
 	{
 		const guards=this.getGuardUnits(target),evaluator=new AIGuardEvaluator(this.ai,target,this.config,guards);
 		const candidates=evaluator.getCandidates(guards),slots=this.selectDiverseSlots(candidates,guards.length);
-		const group={target,anchorX:target.mapX,anchorY:target.mapY,evaluator,slots,assignments:new Map(),epoch:this.epoch,turnStamp:this.turnStamp};
+		for(const guard of guards)
+		{
+			if(slots.some(s=>AICellPolicy.slotAllowed(guard,s.x,s.y)))continue;
+			const slot=candidates.find(s=>!slots.includes(s)&&AICellPolicy.slotAllowed(guard,s.x,s.y));
+			if(slot)slots.push(slot);
+		}
+		const group={target,anchorX:target.mapX,anchorY:target.mapY,evaluator,slots,trapSignature:AICellPolicy.movementTrapSignature(),assignments:new Map(),epoch:this.epoch,turnStamp:this.turnStamp};
 		this.assignGuards(group,guards);
 		this.groups.set(target,group);
 		return group;
@@ -386,7 +394,7 @@ class AIGuardCoordinator
 		for(const slot of slots)
 		{
 			const policy=AICellPolicy.assess(guard,slot.x,slot.y);
-			if(policy.blocked)continue;
+			if(!policy.slotAllowed)continue;
 			const dist=dmap[slot.y]&&dmap[slot.y][slot.x]!=null?dmap[slot.y][slot.x]:-1;
 			if(dist<0)continue;
 			options.push({slot,distance:dist,utility:(slot.baseScore??slot.score)-policy.slotPenalty-this.config.travelWeight*dist});
@@ -433,10 +441,16 @@ class AIGuardCoordinator
 
 	storeFallbackAssignment(group,unit)
 	{
+		const order=this.getEffectiveOrder(unit);
+		if(!AICellPolicy.slotAllowed(unit,unit.mapX,unit.mapY))
+		{
+			group.assignments.set(unit,null);
+			if(AIOrder.is(order,'guard'))AIOrder.state(order).assignment=null;
+			return;
+		}
 		const components=group.evaluator.getScoreBreakdown(unit.mapX,unit.mapY);
 		const assignment={x:unit.mapX,y:unit.mapY,score:components.score,travelCost:0,utility:0,epoch:group.epoch,turnStamp:group.turnStamp,anchorX:group.anchorX,anchorY:group.anchorY,components:{...components},fallback:true};
 		group.assignments.set(unit,assignment);
-		const order=this.getEffectiveOrder(unit);
 		if(AIOrder.is(order,'guard'))AIOrder.state(order).assignment={...assignment};
 	}
 }

@@ -207,6 +207,7 @@ class AIControl
 			this.pass(true);
 			return;
 		}
+		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics'))AITraceRecorder.finishTacticalTurn(this.player);
 		GameRunController.scheduleEndTurn();
 	}
 
@@ -396,7 +397,7 @@ class AIControl
 		if(unit && unit.aiControl)
 		{
 			if(unit.aiControl.macroMove&&typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics'))
-				AITraceRecorder.completeTacticalAction(unit);
+				AITraceRecorder.completeMacroMove(unit,'macro ended before destination');
 			unit.aiControl.macroMove = null;
 		}
 	}
@@ -629,7 +630,7 @@ class AIControl
 		const area=this.holdCoordinator.getArea(order);
 		if(focus&&!focus.died&&this.isUnitKnown(focus)&&area?.contains(focus.mapX,focus.mapY))
 			return[focus.mapX,focus.mapY];
-		return assignment?[assignment.x,assignment.y]:AIOrder.targetPos(order);
+		return assignment?[assignment.x,assignment.y]:[unit.mapX,unit.mapY];
 	}
 
 	getTacticalGoalFromState(unit,state)
@@ -641,7 +642,7 @@ class AIControl
 			if(target!=null&&!target.died)
 			{
 				const assignment=this.guardCoordinator.ensureAssignment(unit,order);
-				if(assignment)return[assignment.x,assignment.y];
+				return assignment?[assignment.x,assignment.y]:[unit.mapX,unit.mapY];
 			}
 		}
 		if(AIOrder.is(order,'hold'))return this.getHoldTacticalGoal(unit,order)||[unit.mapX,unit.mapY];
@@ -684,7 +685,7 @@ class AIControl
 			if(AIOrder.is(order,'guard'))
 			{
 				const assignment=this.guardCoordinator.ensureAssignment(unit,order);
-				if(assignment!=null)return[assignment.x,assignment.y];
+				return assignment?[assignment.x,assignment.y]:[unit.mapX,unit.mapY];
 			}
 		}
 		if(AIOrder.is(order,'hold'))return this.getHoldTacticalGoal(unit,order);

@@ -212,7 +212,7 @@ class AITrafficController
 	{
 		if(unit.features.move <= 0) return null;
 		let best = [];
-		let bestScore = -Infinity;
+		let bestScore = -Infinity,bestTrap=true;
 		const history=this.ai.moveHistory?.(unit);
 
 		for(let dy=-1;dy<=1;dy++)
@@ -224,8 +224,10 @@ class AITrafficController
 				if(!this.canUseCell(unit,cell[0],cell[1],unit))continue;
 				// Prefer fresh cells; a forced yield may revisit only as a last resort.
 				const score = this.openDegree(unit,cell[0],cell[1])-(history?.has(cell.join(','))?9:0);
-				if(score > bestScore) {best = [cell]; bestScore = score;}
-				else if(score === bestScore) best.push(cell);
+				const trapped=AICellPolicy.assess(unit,...cell).movementTrap;
+				if(bestTrap&&!trapped||trapped===bestTrap&&score>bestScore)
+				{best=[cell];bestScore=score;bestTrap=trapped;}
+				else if(trapped===bestTrap&&score===bestScore)best.push(cell);
 			}
 
 		if(best.length <= 0) return null;
@@ -249,13 +251,15 @@ class AITrafficController
 				if(tried.has(other.id)) continue;
 				if(!this.canRequestYield(other,priority)) continue;
 
-				result.push({unit:other,score:this.openDegree(unit,other.mapX,other.mapY)});
+				if(AICellPolicy.assess(unit,other.mapX,other.mapY).blocked)continue;
+				result.push({unit:other,score:this.openDegree(unit,other.mapX,other.mapY),trap:AICellPolicy.assess(unit,other.mapX,other.mapY).movementTrap});
 			}
 
 		if(result.length <= 0) return [];
 
-		let bestScore = Math.max(...result.map(item => item.score));
-		let best = result.filter(item => item.score === bestScore);
+		const preferred=result.some(item=>!item.trap)?result.filter(item=>!item.trap):result;
+		let bestScore=Math.max(...preferred.map(item=>item.score));
+		let best=preferred.filter(item=>item.score===bestScore);
 
 		for(let i=best.length-1;i>0;i--)
 		{
@@ -263,7 +267,7 @@ class AITrafficController
 			const tmp = best[i]; best[i] = best[j]; best[j] = tmp;
 		}
 
-		return best.map(item => item.unit).concat(result.filter(item => item.score !== bestScore).map(item => item.unit));
+		return best.concat(preferred.filter(item=>!best.includes(item)),result.filter(item=>!preferred.includes(item))).map(item=>item.unit);
 	}
 
 	startTrafficStep(unit, cell, options={})
@@ -295,7 +299,7 @@ class AITrafficController
 		if(pending == null) return false;
 
 		const success = unit.mapX === pending.toX && unit.mapY === pending.toY;
-		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics'))AITraceRecorder.record('tactics','traffic_step_result',()=>({unitId:unit.id,from:[pending.fromX,pending.fromY],to:[pending.toX,pending.toY],success}));
+		if(typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics'))AITraceRecorder.record('tactics','traffic_step_result',()=>({unitId:unit.id,from:[pending.fromX,pending.fromY],to:[pending.toX,pending.toY],success,trapRemaining:!unit.died&&!!AICellPolicy.assess(unit,unit.mapX,unit.mapY).movementTrap}));
 		state.pendingStep = null;
 		if(success)
 		{
@@ -306,6 +310,12 @@ class AITrafficController
 			if(pending.yieldDir != null) state.yieldDir = pending.yieldDir;
 		}
 
+		// Traffic may consume the last MOVE without another macro callback this turn.
+		const macro=unit.aiControl?.macroMove;
+		if(macro&&typeof AITraceRecorder!=='undefined'&&AITraceRecorder.enabled('tactics')&&
+			(unit.died||unit.features.move<=0||AICellPolicy.assess(unit,unit.mapX,unit.mapY).movementTrap||
+			(unit.mapX===macro.target[0]&&unit.mapY===macro.target[1])))
+			AITraceRecorder.completeMacroMove(unit,'traffic step ended macro');
 		this.ai.pass(true);
 		return true;
 	}

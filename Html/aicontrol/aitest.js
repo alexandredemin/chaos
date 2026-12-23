@@ -889,11 +889,11 @@ const AITest = {
 	{
 		const ctx=this.getHoldOverlayContext();
 		if(!ctx?.scene?.add){this.clearGuardOverlay();this.guardOverlaySignature=null;return;}
-		const stamp=['hold',this.guardOverlayMode,ctx.group.epoch,ctx.group.turnStamp,ctx.assignment?.x,ctx.assignment?.y,
+		const stamp=['hold',this.guardOverlayMode,ctx.group.epoch,ctx.group.turnStamp,ctx.group.trapSignature,ctx.assignment?.x,ctx.assignment?.y,
 			ctx.unit.id,ctx.unit.mapX,ctx.unit.mapY,ctx.focusTarget?.id].join('|');
 		if(!force&&this.guardOverlaySignature===stamp)return;
 		this.guardOverlaySignature=stamp;this.clearGuardOverlay();
-		const mode=this.guardOverlayMode,area=ctx.area,assignments=[...ctx.group.assignments.values()];
+		const mode=this.guardOverlayMode,area=ctx.area,assignments=[...ctx.group.assignments.values()].filter(Boolean);
 		const assignDMap=mode==='hold:assignmentUtility'?ctx.unit.player.aiControl.getDistanceMap(ctx.unit,ctx.unit.mapX,ctx.unit.mapY,null,()=>true):null;
 		for(const c of area.cells)
 		{
@@ -919,14 +919,14 @@ const AITest = {
 				const d=assignDMap[c.y]?.[c.x],atStart=assignDMap[ctx.unit.mapY][ctx.unit.mapX];
 				const previous=ctx.group.previousAssignments?.get(ctx.unit);
 				const keep=previous?.x===c.x&&previous?.y===c.y?ctx.coordinator.config.keepSlotBonus:0;
-				value=policy.blocked||d==null||d<0?'X':(
+				value=!policy.slotAllowed||d==null||d<0?'X':(
 					b.score+ctx.coordinator.directionBonus(area,ctx.unit,c,ctx.group.approach,b)+keep-
 					ctx.coordinator.config.travelPenalty*Math.max(0,d-atStart)-policy.slotPenalty-congestion).toFixed(2);
 			}
 			else if(mode==='hold:slotPenalty')
 			{
 				const policy=AICellPolicy.assess(ctx.unit,c.x,c.y);
-				value=policy.blocked?'X':policy.slotPenalty.toFixed(2);
+				value=!policy.slotAllowed?'X':policy.slotPenalty.toFixed(2);
 			}
 			else value=(mode==='hold:score'?b.score-congestion:b[mode.slice(5)]??0).toFixed(2);
 			if(!value)continue;
@@ -1128,7 +1128,7 @@ const AITest = {
 		if(mode==='cellPenalty')
 		{
 			const policy=AICellPolicy.assess(ctx.unit,x,y);
-			return policy.blocked?NaN:policy.slotPenalty;
+			return !policy.slotAllowed?NaN:policy.slotPenalty;
 		}
 		if(mode==='score')return b.score;
 		if(mode==='proximity')return b.proximity;

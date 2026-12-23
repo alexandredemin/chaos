@@ -57,8 +57,7 @@ class AIThreatSystem
 		const entSig = entities.filter(e => e != null && e.features && e.features.blocksLOS !== false).map(e => (e.id??e.config?.name)+':' + e.mapX + ':' + e.mapY + ':' + (e.features.blocksLOS===false?0:1)).join('|');
 		const sig = unitSig + '#' + entSig;
 		// Web/Glue change mobility, even if they do not block line of sight.
-		const traps=entities.filter(e=>e?.config?.name==='web'||e?.config?.name==='glue_blob')
-			.map(e=>e.config.name+':'+e.mapX+':'+e.mapY).join('|');
+		const traps=AICellPolicy.movementTrapSignature();
 		if(this.movementTrapSignature!==traps)
 		{
 			this.movementTrapSignature=traps;this.dynamicSignature=sig;this.invalidateAll();return;

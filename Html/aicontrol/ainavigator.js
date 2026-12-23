@@ -59,16 +59,17 @@ class AIMoveToNavigator
     {
         const goal=AIOrder.targetPos(order),state=AIOrder.state(order),radius=AIOrder.moveRadius(order);
         if(!goal)return[];
-        if(!radius)return [goal];
+        const assembly=state.assemblyKey!=null;
+        const eligible=([x,y])=>assembly?AICellPolicy.slotAllowed(unit,x,y):!AICellPolicy.assess(unit,x,y).blocked;
+        if(!radius)return !assembly||eligible(goal)?[goal]:[];
         if(Array.isArray(state.allowedCells)&&state.allowedCells.length)
-            return state.allowedCells.map(k=>Array.isArray(k)?k:[k%map.width,Math.floor(k/map.width)]).filter(c=>
-                !AICellPolicy.assess(unit,c[0],c[1]).blocked);
+            return state.allowedCells.map(k=>Array.isArray(k)?k:[k%map.width,Math.floor(k/map.width)]).filter(eligible);
         const [cx,cy]=goal,seen=new Set([this.key(cx,cy)]),queue=[[cx,cy,0]],cells=[];
         for(let i=0;i<queue.length;i++)
         {
             const [x,y,d]=queue[i];
             if(x<0||y<0||x>=map.width||y>=map.height||AICellPolicy.assess(unit,x,y).blocked)continue;
-            cells.push([x,y]);if(d>=radius)continue;
+            if(eligible([x,y]))cells.push([x,y]);if(d>=radius)continue;
             for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]])
             {
                 const nx=x+dx,ny=y+dy;
@@ -88,6 +89,7 @@ class AIMoveToNavigator
         const start=[unit.mapX,unit.mapY],radius=AIOrder.moveRadius(order),goal=AIOrder.targetPos(order);
         if(!radius)
         {
+            if(!this.areaCells(unit,order).length)return null;
             const path=this.findPath(unit,start,goal,this.riskWeight(profile));
             return path?{route:path,finish:goal}:null;
         }
@@ -159,7 +161,8 @@ class AIMoveToNavigator
 		if(!goal||!Number.isInteger(goal[0])||!Number.isInteger(goal[1]))return null;
 		let nav=state.navigation;
 		const changed=!nav||!Array.isArray(nav.waypoints)||!nav.waypoints.length||
-			nav.goal?.[0]!==goal[0]||nav.goal?.[1]!==goal[1]||nav.radius!==AIOrder.moveRadius(order)||nav.areaVersion!==state.areaVersion||nav.profile!==profile;
+			nav.goal?.[0]!==goal[0]||nav.goal?.[1]!==goal[1]||nav.radius!==AIOrder.moveRadius(order)||nav.areaVersion!==state.areaVersion||nav.profile!==profile||
+			(state.assemblyKey!=null&&!this.areaCells(unit,order).some(c=>c[0]===nav.finish?.[0]&&c[1]===nav.finish?.[1]));
 		if(changed)
 		{
 			nav=this.build(unit,order,profile);state.navigation=nav;
@@ -194,6 +197,13 @@ class AIMoveToNavigator
 	goalFor(unit,order,profile)
 	{
 		const nav=this.ensure(unit,order,profile),wp=nav?.waypoints?.[nav.index];
-		return wp?[wp.x,wp.y]:AIOrder.targetPos(order);
+		if(wp)return[wp.x,wp.y];
+		const goal=AIOrder.targetPos(order);
+		if(AIOrder.state(order)?.assemblyKey==null)return goal;
+		// Preserve the tactical attack-on-blocker fallback when a legal area exists.
+		const cells=this.areaCells(unit,order);
+		if(cells.some(c=>c[0]===goal[0]&&c[1]===goal[1]))return goal;
+		return cells.sort((a,b)=>Math.max(Math.abs(a[0]-goal[0]),Math.abs(a[1]-goal[1]))-
+			Math.max(Math.abs(b[0]-goal[0]),Math.abs(b[1]-goal[1])))[0]||[unit.mapX,unit.mapY];
 	}
 }

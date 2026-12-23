@@ -26,12 +26,14 @@ T2.2/T2.3 (INF-D007, EXP-020, base 7e3836f): компактный PlayersMenu, o
 
 Tactical Correctness (AI-061, CORE-D010, EXP-023): точные MOVE/JUMP effects Web/Glue, явный ESCAPE без displacement, согласованный local path и enemy mobility, special action flag до конца player turn, после него нет Forced Progress и voluntary traffic override, сравнение ROOT/score; расширенный opt-in Tactics trace с альтернативами и actual action result. T2.4 пользователь подтвердил работу инструмента/выгрузки. 21 Node suite; реальный Phaser playthrough и A/B ещё открыты. Стратегия S1.7.4b, tactical coefficients, tournament и gameplay rules неизменны.
 
+TC2 (AI-042, CORE-D011, EXP-025): declarative movementTrap, optional immunity, safe-first Traffic yield/requests, defensive slot/assembly suitability и revalidation, safe fallback без фиктивного assignment; interrupted MOVE trace до turn boundary. S1.7.4b frozen (только shared cell eligibility/capacity), no score/weights/scheduler changes. 21 Node suites с расширенными targeted fixtures; Phaser/tournament validation открыт.
+
 ## Далее
 
 - T2.4 базовая выгрузка подтверждена пользователем; дополнительных улучшений Tournament пока не планировать; сравнивать только результаты с одинаковым victoryCondition. AI Benchmark (AI-057, equal decks, fixed summon sequence; позже fixed army/scripted reinforcements) по отдельному согласованию. Сейчас обычные случайные колоды и выбор заклинаний сохранены; paired starts — часть T2. WIZARDLESS/CLEANUP (AI-047) остаётся open для обычной игры и multiplayer; не блокирует дуэльный wizard-victory benchmark.
 - S1.7.4b — frozen strategic baseline. AI-060 (Adaptive Offensive Operations, в том числе SUPPORT) только отдельный эксперимент после Tournament & Benchmark. Не менять score/лимиты сейчас.
-- Проверить Tactical Correctness в реальных боях с Tactics trace, особенно Web/Glue, attack→retreat и action_result/forcedProgress; затем Defensive Tactics.
-- Defensive Tactics: AI-042 slots, AI-050 HOLD/GUARD/INTERCEPT, choke/room-aware defense, WEB value. После этого повторная оценка baseline.
+- Проверить TC1/TC2 в реальных боях и нескольких tournament traces: Web/Glue/traffic, GUARD/HOLD slot, attack→retreat, action_result/forcedProgress; затем Defensive Tactics.
+- Defensive Tactics: AI-050 HOLD/GUARD/INTERCEPT, choke/room-aware defense, WEB value. После этого повторная оценка baseline.
 - Specialized Operations без отдельного перехвата управления войсками (RAID/HARASS/INFECTION/AMBUSH); group coordination, S2, headless позже.
 
 Для нового чата: актуальный архив с docs, trace/snapshot по задаче, [BACKLOG](BACKLOG.md), [ROADMAP](ROADMAP.md), [AI_GRAPH17](../architecture/AI_GRAPH17.md), [AI_GRAPH](../architecture/AI_GRAPH.md), [AI_POSITION](../architecture/AI_POSITION.md), [решения](../decisions/AI_GRAPH.md).

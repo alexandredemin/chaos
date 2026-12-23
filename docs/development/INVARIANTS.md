@@ -23,3 +23,5 @@
 
 
 - Tactical Correctness: actual completed special action persists across replans/orders/passes until startTurn; no Forced Progress/voluntary traffic fallback after it. JUMP and failed AP-only do not set flag; mandatory yield unchanged. Local MOVE/JUMP landing on Web/Glue consumes remaining MOVE (Web immunity respected), escape attempt never changes position even on break. Enemy next-turn mobility uses same constraints; cache invalidated on trap creation/removal. Global exit cost and tactical scores unchanged. Trace observes first-action expected/observed resources; diagnostics OFF has no beam archive.
+
+- TC2: MovementTrap capability + per-unit immunity, не hardcode имени в общей политике. Non-trap legal free cells имеют абсолютный приоритет при forced yield; trap допустим как последний вариант, не teleport. Defensive slots/assembly arrival требуют slotAllowed; no eligible slot != валидный slot. Transit и ENGAGE не запрещены, post-special Forced Progress по-прежнему выключен. Cached invalid slot reassign, null cached until relevant change or new turn. Trace interrupted != mismatch, never compare stale dispatch with renewed turn budgets.

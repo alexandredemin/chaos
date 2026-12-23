@@ -604,7 +604,7 @@ class GraphStrategicPlanner
     }
     isOffensive(type){return type==='ATTACK_WIZARD'||type==='CAPTURE_ZONE';}
     members(ids){return(ids||[]).map(id=>this.ai.player.units.find(u=>u.id===id)).filter(u=>u&&!u.died);}
-    insideAssembly(unit,assembly){return assembly?.cells?.includes(unit.mapY*map.width+unit.mapX)===true;}
+    insideAssembly(unit,assembly){return assembly?.cells?.includes(unit.mapY*map.width+unit.mapX)===true&&AICellPolicy.slotAllowed(unit,unit.mapX,unit.mapY);}
     clearAssignment(key)
     {
         for(const [unit,k] of [...this.assignments])if(k===key)this.assignments.delete(unit);
@@ -747,11 +747,12 @@ class GraphStrategicPlanner
         }
         candidates.sort((a,b)=>a.eta-b.eta||b.strength-a.strength||a.unit.id-b.unit.id);
         const chosen=[],total={strength:0,eta:0};
-        const count=this.operationMembers(state).length,capacity=state.assembly.cells.length;
+        const members=this.operationMembers(state),count=members.length;
         for(const c of candidates)
         {
             const n=count+chosen.length+1;
-            if(capacity<n+Math.max(this.config.assemblyFreeCells,Math.ceil(n*this.config.assemblyFreeRatio)))break;
+            const capacity=this.assemblyPlanner.slotCapacity(state.assembly,members.concat(chosen,c.unit));
+            if(capacity<n+Math.max(this.config.assemblyFreeCells,Math.ceil(n*this.config.assemblyFreeRatio)))continue;
             chosen.push(c.unit);total.strength+=c.strength;total.eta=Math.max(total.eta,c.eta);
             if(total.strength>=deficit)break;
         }
@@ -1277,7 +1278,7 @@ class GraphStrategicPlanner
 			const travel=this.travelTurns(u,g,maps);
 			let reason=!Number.isFinite(eta)||this.turn+eta>draft.deadline?'assembly deadline':!Number.isFinite(travel)?'unreachable objective':null;
 			if(!reason)reason=planner.areaRouteIssue(u,area,safety,false,path)?.reason;
-			if(!reason&&area.cells.some(k=>!planner.passable(...planner.xy(k),[u],goal.zoneId,graph)))reason='incompatible assembly mask';
+			if(!reason&&area.cells.some(k=>!planner.passable(...planner.xy(k),[u],goal.zoneId,graph,true)))reason='incompatible assembly mask';
 			const continuation=!reason?planner.remainingPath(u,goal,area):null;
 			if(!reason&&!continuation)reason='unreachable continuation';
 			if(reason){diagnostics.rejected.push({unitId:u.id,key:g.key,reason,eta:Number.isFinite(eta)?eta:null});row.set(g.key,null);return null;}
@@ -1294,7 +1295,7 @@ class GraphStrategicPlanner
 				if(!otherArea?.cells?.some(k=>overlap.has(k)))continue;
 				for(const a of other.assigned)if(!overlap.has(planner.key(a.unit.mapX,a.unit.mapY)))incoming.add(a.unit.id);
 			}
-			return n+outsiders+incoming.size+Math.max(this.config.assemblyFreeCells,Math.ceil(n*this.config.assemblyFreeRatio))<=area.cells.length;
+			return n+outsiders+incoming.size+Math.max(this.config.assemblyFreeCells,Math.ceil(n*this.config.assemblyFreeRatio))<=planner.slotCapacity(area,g.assigned.map(a=>a.unit).concat(u));
 		};
 		const distribute=(targets,source,kind,assessment)=>{
 			const assignedExtra=new Map(targets.map(g=>[g.key,0]));

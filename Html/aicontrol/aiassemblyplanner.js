@@ -94,15 +94,21 @@ class AIAssemblyPlanner
 		}
 		return null;
 	}
-    passable(x,y,group=[],targetZone=0,graph=null)
+    passable(x,y,group=[],targetZone=0,graph=null,allowTrap=false)
     {
         if(!this.inside(x,y)||graph&&graph.areaZone?.[this.key(x,y)]===targetZone)return false;
         if(wallsLayer.getTileAt(x,y)?.properties?.collides===true)return false;
-        if(group.some(u=>AICellPolicy.assess(u,x,y).blocked))return false;
+        if(group.some(u=>{const p=AICellPolicy.assess(u,x,y);return p.blocked||!allowTrap&&!p.slotAllowed;}))return false;
         for(const e of Entity.getEntitiesAtMap(x,y)||[])
             if(e.config?.name==='fire'||e.features?.entryDamage)return false;
         const occupant=getUnitAtMap(x,y);
         return !occupant||occupant.died||occupant.player===this.ai.player||!this.ai.isUnitKnown(occupant);
+    }
+    // A frozen assembly mask may acquire traps later. Count only usable slots,
+    // without changing the saved geometry or blocking the routes through it.
+    slotCapacity(area,group)
+    {
+        return (area?.cells||[]).filter(k=>{const [x,y]=this.xy(k);return group.every(u=>AICellPolicy.slotAllowed(u,x,y));}).length;
     }
     area(center,radius,group,targetZone,graph,wizards=[],diagnostic=null,safety=null,zoneLimit=0)
     {
@@ -186,7 +192,7 @@ class AIAssemblyPlanner
     // multi-source Dijkstra per unit avoids one A* search per staging cell.
     eta(unit,area)
     {
-        const sources=(area?.cells||[]).map(k=>this.xy(k)).filter(([x,y])=>!AICellPolicy.assess(unit,x,y).blocked);
+        const sources=(area?.cells||[]).map(k=>this.xy(k)).filter(([x,y])=>AICellPolicy.slotAllowed(unit,x,y));
         if(!sources.length)return Infinity;
         let cost=Infinity;
         if(typeof this.ai.getMultiSourceDistanceMap==='function')
@@ -205,7 +211,7 @@ class AIAssemblyPlanner
 	// to the mask. Only this route is checked; no safety-biased A* is run.
 	pathToArea(unit,area)
 	{
-		const sources=area.cells.map(k=>this.xy(k)).filter(([x,y])=>!AICellPolicy.assess(unit,x,y).blocked);
+		const sources=area.cells.map(k=>this.xy(k)).filter(([x,y])=>AICellPolicy.slotAllowed(unit,x,y));
 		if(!sources.length)return null;
 		if(typeof this.ai.getMultiSourceDistanceMap==='function')
 		{

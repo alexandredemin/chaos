@@ -206,15 +206,16 @@ class AITrafficRequestActionProvider extends AITurnActionProvider
 			if(state.visited?.has(x+','+y))continue;
 			if(x<0||y<0||x>=map.width||y>=map.height)continue;
 			if(wallsLayer.getTileAt(x,y)?.properties?.collides===true)continue;
-			if(AICellPolicy.assess(unit,x,y).blocked)continue;
+			const policy=AICellPolicy.assess(unit,x,y);
+			if(policy.blocked)continue;
 			const blocker=getUnitAtMap(x,y);
 			if(!blocker||blocker===unit||blocker.died||blocker.player!==unit.player)continue;
 			if(!planner.ai.traffic.canRequestYield(blocker,planner.ai.getTrafficPriority(unit)))continue;
 			const progress=planner.goalProgressAt(x,y);
 			if(progress<=AI_MATRIX_EPS)continue;
-			options.push({type:'traffic_request',to:[x,y],blocker,progress,label:'TRAFFIC_REQUEST('+x+','+y+')'});
+			options.push({type:'traffic_request',to:[x,y],blocker,progress,movementTrap:policy.movementTrap,label:'TRAFFIC_REQUEST('+x+','+y+')'});
 		}
-		return options.sort((a,b)=>b.progress-a.progress).slice(0,1);
+		return options.sort((a,b)=>Number(a.movementTrap)-Number(b.movementTrap)||b.progress-a.progress).slice(0,1);
 	}
 }
 
@@ -396,6 +397,10 @@ class AITurnPlanner
 		this.orderType=AIOrder.type(this.order);
 		this.holdArea=this.orderType==='hold'?this.ai.holdCoordinator.getArea(this.order):null;
 		this.focusTarget=this.orderType==='hold'?AIOrder.state(this.order).focusTarget:null;
+		// A settled defender must not choose a trap as an idle reposition.
+		// Transit toward a different slot and attack/intercept remain legal.
+		this.stationaryDefense=['guard','hold'].includes(this.orderType)&&!this.focusTarget&&
+			goal[0]===unit.mapX&&goal[1]===unit.mapY;
 		const assignment=this.orderType==='guard'?AIOrder.state(this.order)?.assignment:null;
 		this.guardPressure=assignment&&assignment.components?Math.max(0,Math.min(1,assignment.components.pressure||0)):0;
 		this.adapter=new AIPlannerMatrixAdapter(this);
@@ -498,6 +503,8 @@ class AITurnPlanner
             // attacks are allowed, but MOVE and JUMP cannot leave the area.
             if(assembly&&(a.type==='move'||a.type==='jump')&&a.to&&
                 !this.holdArea?.contains(a.to[0],a.to[1]))continue;
+			if(this.stationaryDefense&&a.to&&(a.type==='move'||a.type==='jump'&&!a.target)&&
+				AICellPolicy.assess(this.unit,...a.to).movementTrap)continue;
             actions.push(a);
         }
 		const out=[];
@@ -544,7 +551,8 @@ class AITurnPlanner
 	isCommittedOrder()
 	{
 		return this.orderType==='engage'||this.orderType==='guard'||this.orderType==='move_to'||
-			(this.orderType==='hold'&&this.focusTarget!=null&&!this.focusTarget.died&&this.holdArea?.contains(this.focusTarget.mapX,this.focusTarget.mapY));
+			(this.orderType==='hold'&&(AICellPolicy.assess(this.unit,this.unit.mapX,this.unit.mapY).movementTrap||
+				this.focusTarget!=null&&!this.focusTarget.died&&this.holdArea?.contains(this.focusTarget.mapX,this.focusTarget.mapY)));
 	}
 
 	isGuardAdmissibleState(state)

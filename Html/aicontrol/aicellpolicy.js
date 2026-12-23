@@ -19,38 +19,57 @@ class AICellPolicy
         return unit?.features?.[type+'Immunity']===true;
     }
 
+	// Runtime entities declare the capability; planners do not depend on entity names.
+	static trapImmunity(entity)
+	{
+		return entity?.features?.movementTrapImmunity??entity?.config?.features?.movementTrapImmunity;
+	}
+
+	static isMovementTrap(entity,unit=null)
+	{
+		if((entity?.features?.movementTrap??entity?.config?.features?.movementTrap)!==true)return false;
+		const immunity=this.trapImmunity(entity);
+		return !immunity||!this.immune(unit,immunity);
+	}
+
+	static movementTrapSignature()
+	{
+		return entities.filter(e=>this.isMovementTrap(e)).map(e=>[e.mapX,e.mapY,this.trapImmunity(e)||''].join(':')).sort().join('|');
+	}
+
+	static slotAllowed(unit,x,y){return this.assess(unit,x,y).slotAllowed;}
+
     static assess(unit,x,y)
     {
-        if(x<0||y<0||x>=map.width||y>=map.height)return{blocked:true,reason:'bounds',movePenalty:0,slotPenalty:0};
+        if(x<0||y<0||x>=map.width||y>=map.height)return{blocked:true,reason:'bounds',movePenalty:0,slotPenalty:0,slotAllowed:false};
         const wall=wallsLayer.getTileAt(x,y);
-        if(wall?.properties?.collides===true)return{blocked:true,reason:'wall',movePenalty:0,slotPenalty:0};
+        if(wall?.properties?.collides===true)return{blocked:true,reason:'wall',movePenalty:0,slotPenalty:0,slotAllowed:false};
         let movePenalty=0,slotPenalty=0,movementTrap=false;
         for(const entity of Entity.getEntitiesAtMap(x,y)||[])
         {
-            // Only Web/Glue consume the whole MOVE budget on entry and block exit.
-            // Other weighted terrain costs are not a physical movement lock.
-            if(entity.config?.name==='glue_blob'||(entity.config?.name==='web'&&!this.immune(unit,'web')))
-                movementTrap=true;
+            // A movement trap consumes MOVE on entry and blocks exit until escape.
+            const trap=this.isMovementTrap(entity,unit);
+            if(trap)movementTrap=true;
             const damageType=this.damageType(entity);
             if(damageType!=null)
             {
-                if(!this.immune(unit,damageType))return{blocked:true,reason:'entryDamage:'+damageType,movePenalty:0,slotPenalty:0};
+                if(!this.immune(unit,damageType))return{blocked:true,reason:'entryDamage:'+damageType,movePenalty:0,slotPenalty:0,slotAllowed:false};
                 // Immunity to an entry hazard also removes its artificial traversal cost.
                 // Each damage type must implement corresponding runtime immunity.
                 continue;
             }
             if(typeof entity.canStepOn==='function'&&entity.canStepOn(unit)!==true)
-                return{blocked:true,reason:'entity',movePenalty:0,slotPenalty:0};
+                return{blocked:true,reason:'entity',movePenalty:0,slotPenalty:0,slotAllowed:false};
             if(typeof entity.evaluateStep==='function')
             {
                 const extra=entity.evaluateStep(unit);
-                if(extra===false)return{blocked:true,reason:'entity',movePenalty:0,slotPenalty:0};
+                if(extra===false)return{blocked:true,reason:'entity',movePenalty:0,slotPenalty:0,slotAllowed:false};
                 if(Number.isFinite(extra))
                 {
                     movePenalty+=Math.max(0,extra);
                     // Web and Glue cost movement / control without causing on-entry HP damage.
                     // Spider immunity is already encoded in WebEntity.evaluateStep(unit).
-                    if(entity.config?.name==='web'||entity.config?.name==='glue_blob')
+                    if(trap)
                         slotPenalty+=Math.max(0,extra)*.5;
                 }
             }
@@ -58,7 +77,7 @@ class AICellPolicy
             const explicit=entity.features?.aiSlotPenalty??entity.config?.features?.aiSlotPenalty;
             if(Number.isFinite(explicit))slotPenalty+=Math.max(0,explicit);
         }
-        return{blocked:false,reason:null,movePenalty,slotPenalty,movementTrap};
+        return{blocked:false,reason:null,movePenalty,slotPenalty,movementTrap,slotAllowed:!movementTrap};
     }
 
     // Current-turn movement cannot expand through a cell whose onStepOut

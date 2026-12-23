@@ -17,6 +17,7 @@ const context=vm.createContext({console,map,units,entities,players:[player,enemy
 	selectPlacesOnLineOfSight:()=>[],selectUnits:(x,y,ps,excluded,range)=>units.filter(t=>!t.died&&!excluded?.includes(t)&&(!ps||ps.includes(t.player))&&((t.mapX-x)**2+(t.mapY-y)**2)<=range**2)
 });
 const run=s=>vm.runInContext(s,context);
+const entityConfigs=vm.runInNewContext(fs.readFileSync(path.join(root,'configs.js'),'utf8')+'\nentityConfigs');
 for(const f of ['aiconfig','aiheap','aithreat','aicellpolicy','aipathfinder','aiorder','aicontrol','aiturnplanner','aitracerecorder'])run(fs.readFileSync(path.join(root,'aicontrol',f+'.js'),'utf8'));
 for(const f of ['unit.js','entity.js','abilities.js'])run(fs.readFileSync(path.join(root,f),'utf8'));
 run('Math.random=roll');
@@ -48,7 +49,7 @@ const reset=(x=2,move=4,abilities={})=>{
 };
 function trap(name,x,y=2){
 	const proto=run(name==='web'?'WebEntity':'GlueBlobEntity').prototype;
-	const e=Object.assign(Object.create(proto),{mapX:x,mapY:y,config:{name},features:{strength:2},setDepthFromBottom(){},
+	const e=Object.assign(Object.create(proto),{mapX:x,mapY:y,config:entityConfigs[name],features:{...entityConfigs[name].features,strength:2},setDepthFromBottom(){},
 		die(){entities.splice(entities.indexOf(this),1);}});entities.push(e);return e;
 }
 const plan=(goal=[7,2],options={})=>new Planner(ai,u,goal,{profile:'balanced',order:setOrder(goal,options.type),traceTactics:true,...options});
@@ -203,4 +204,106 @@ check('trace compares score components, alternatives and actual actions; disable
 	ai.executeTacticalAction(u,escape.actions[0],{traceDecisionId:id});
 	assert.equal(result().status,'rejected');assert.equal(Trace.pendingTactical.size,0);
 });
+for(const f of ['aislots','aitraffic','aiguard','aihold','ainavigator','aiassemblyplanner'])
+	run(fs.readFileSync(path.join(root,'aicontrol',f+'.js'),'utf8'));
+const Traffic=run('AITrafficController'),Guard=run('AIGuardCoordinator'),Hold=run('AIHoldCoordinator'),Navigator=run('AIMoveToNavigator');
+const openRoom=()=>{for(let y=1;y<=3;y++)for(let x=1;x<=8;x++)floor.add(x+','+y);};
+const allyAt=(x,y,id=99)=>{const a={id,player,mapX:x,mapY:y,config:{name:'ally',features:{...feats},abilities:{}},features:{...feats},aiControl:{},getCurrentFeatures(){return this.features;}};units.push(a);player.units.push(a);return a;};
+check('TC2: capability-driven trap, immunity and signature; no name-based detection',()=>{
+	reset(4);const e={mapX:5,mapY:2,config:{name:'future_snare',features:{movementTrap:true,movementTrapImmunity:'snare'}},features:{blocksLOS:false},evaluateStep:()=>2};
+	entities.push(e);assert(Policy.assess(u,5,2).movementTrap);assert(!Policy.slotAllowed(u,5,2));assert(!Policy.assess(u,5,2).blocked);
+	assert(Policy.transitionCost(u,4,2,5,2)>0);assert.equal(Policy.tacticalTransitionCost(u,5,2,6,2),null);
+	const threat=new (run('AIThreatSystem'))(ai);threat.syncDynamicBlockers();const rev=threat.revision;
+	e.config.features.movementTrap=false;threat.syncDynamicBlockers();assert(threat.revision>rev);assert(Policy.slotAllowed(u,5,2));
+	e.config.features.movementTrap=true;u.features.snareImmunity=true;assert(Policy.slotAllowed(u,5,2));
+	delete u.features.snareImmunity;entities.length=0;entities.push({mapX:5,mapY:2,config:{name:'web'},features:{}});
+	assert(!Policy.assess(u,5,2).movementTrap,'name alone is not a capability');
+});
+check('TC2: forced yield picks safe visited cell before open trap; trap allowed as last resort',()=>{
+	for(const name of ['web','glue_blob']){
+		reset(4);const traffic=new Traffic(ai);trap(name,5);ai.moveHistory(u).add('3,2');
+		assert.equal(traffic.findYieldCell(u).join(','),'3,2');floor.delete('3,2');
+		assert.equal(traffic.findYieldCell(u).join(','),'5,2');
+		floor.add('3,2');u.features.webImmunity=true;assert.equal(traffic.findYieldCell(u).join(','),name==='web'?'5,2':'3,2');
+	}
+});
+check('TC2: traffic chain and voluntary request prefer a legal non-trap destination',()=>{
+	reset(4);openRoom();const traffic=new Traffic(ai),a=allyAt(5,2),b=allyAt(5,3,100);trap('web',5);
+	const priority=100,request={priority};assert.equal(traffic.findFriendlyCandidates(u,request)[0],b);
+	const provider=new (run('AITrafficRequestActionProvider'))({ai:{traffic,getTrafficPriority:()=>priority},unit:u,rootGoalDistance:5,goalProgressAt:(x,y)=>y===2?3:1});
+	const state={x:4,y:2,move:4,actions:[],visited:new Set()};
+	assert.equal(provider.getActions(state)[0].blocker,b);
+	b.died=true;assert.equal(traffic.findFriendlyCandidates(u,request)[0],a);assert.equal(provider.getActions(state)[0].blocker,a);
+	u.features.webImmunity=true;b.died=false;assert.equal(provider.getActions(state)[0].blocker,a);
+});
+check('TC2: GUARD reassigns newly trapped slot; no valid slot is cached without unsafe fallback',()=>{
+	reset(4);openRoom();const guard=new Guard(ai),wizard=allyAt(4,1);
+	u.aiControl.order=Order.create('guard',wizard,[4,1]);const order=u.aiControl.order;
+	const first=guard.ensureAssignment(u,order);assert(first);
+	trap('web',first.x,first.y);const second=guard.ensureAssignment(u,order);
+	assert(second&&Policy.slotAllowed(u,second.x,second.y));assert.notEqual(first.x+','+first.y,second.x+','+second.y);
+	for(const key of floor){const [x,y]=key.split(',').map(Number);if(x!==wizard.mapX||y!==wizard.mapY)trap('web',x,y);}
+	assert.equal(guard.ensureAssignment(u,order),null);const group=guard.groups.get(wizard);
+	assert.equal(guard.ensureAssignment(u,order),null);assert.equal(guard.groups.get(wizard),group);
+	entities.length=0;assert(guard.ensureAssignment(u,order));
+	u.features.webImmunity=true;for(const key of floor){const [x,y]=key.split(',').map(Number);trap('web',x,y);}
+	assert(guard.ensureAssignment(u,order));assert(Policy.slotAllowed(u,second.x,second.y));
+});
+check('TC2: HOLD / assembly slots reject traps individually, revalidate cache and allow immune units',()=>{
+	reset(4);openRoom();const hold=new Hold(ai),order=Order.create('hold',null,[4,2],{state:{radius:2}});
+	u.aiControl.order=order;const first=hold.ensureAssignment(u,order);assert(first);
+	trap('glue_blob',first.x,first.y);const second=hold.ensureAssignment(u,order);
+	assert(second&&Policy.slotAllowed(u,second.x,second.y));assert.notEqual(first.x+','+first.y,second.x+','+second.y);
+	const area=hold.getArea(order);for(const c of area.cells)trap('web',c.x,c.y);
+	assert.equal(hold.ensureAssignment(u,order),null);const group=hold.getGroup(u,order);
+	assert.equal(hold.ensureAssignment(u,order),null);assert.equal(hold.getGroup(u,order),group);
+	entities.length=0;assert(hold.ensureAssignment(u,order));
+	const mask=[23,24,25],assembly=Order.create('hold',null,[4,2],{state:{areaMode:'assembly',assemblyKey:'test',radius:1,allowedCells:mask}});
+	u.aiControl.order=assembly;trap('web',3);trap('web',4);trap('glue_blob',5);
+	assert.equal(hold.ensureAssignment(u,assembly),null);
+	u.features.webImmunity=true;hold.startTurn();const immune=hold.ensureAssignment(u,assembly);
+	assert(immune&&immune.x!==5);
+	const navigator=new Navigator(ai),move=Order.create('move_to',null,[4,2],{state:{assemblyKey:'test',radius:1,allowedCells:mask}});
+	u.features.webImmunity=false;
+	assert.equal(navigator.areaCells(u,move).length,0);assert(!navigator.reached(u,move));assert.equal(navigator.goalFor(u,move,'balanced').join(','),'4,2');
+	u.features.webImmunity=true;assert(navigator.reached(u,move));assert.equal(navigator.areaCells(u,move).length,2);
+	const helper=new (run('AIAssemblyPlanner'))(ai);assert(helper.passable(4,2,[u]));assert(!helper.passable(5,2,[u]));
+	u.features.webImmunity=false;assert.equal(helper.eta(u,{cells:mask}),Infinity);
+	assert(helper.pathToArea(u,{cells:mask})===null);assert.equal(helper.slotCapacity({cells:mask},[u]),0);
+	u.features.webImmunity=true;assert.equal(helper.slotCapacity({cells:mask},[u]),2);
+});
+check('TC2: stationary defender cannot reposition onto trap; ENGAGE and transit remain possible',()=>{
+	reset(4);trap('web',5);ai.threatSystem.getDangerAt=(unit,x)=>x===5?0:100;
+	for(const type of ['guard','hold']){
+		const q=plan([4,2],{type});assert(!q.expand(q.rootState()).some(n=>n.x===5&&n.lastAction==='move'));
+		const moving=plan([7,2],{type});assert(moving.expand(moving.rootState()).some(n=>n.x===5&&n.lastAction==='move'));
+	}
+	const attack=plan([7,2],{type:'engage'});assert(attack.expand(attack.rootState()).some(n=>n.x===5&&n.lastAction==='move'));
+	u.features.webImmunity=true;const immune=plan([4,2],{type:'hold'});assert(immune.expand(immune.rootState()).some(n=>n.x===5&&n.lastAction==='move'));
+});
+check('TC2: trapped HOLD attempts escape before special action; post-action STOP remains legal',()=>{
+	reset(4);trap('web',4);const q=plan([7,2],{type:'hold'}).plan();
+	assert.equal(q.actions[0]?.type,'escape');assert(q.diagnostics.forcedProgress.applied);
+	ai.resetMoveHistory(u,'fire');const after=plan([7,2],{type:'hold'}).plan();
+	assert.equal(after.actions.length,0);assert(!after.diagnostics.forcedProgress.allowed);
+});
+check('TC2: successful traffic-interrupted macro recorded immediately; incomplete macro closed before next round',()=>{
+	reset(4);const traffic=new Traffic(ai),a={type:'move',to:[5,2],expected:{pos:[5,2],move:0,ap:1,attackPoints:1,dead:false}};
+	Trace.dispatch(u,a,'attempt',null,101);u.aiControl.macroMove={target:[5,2]};
+	traffic.getState(u).pendingStep={fromX:4,fromY:2,toX:5,toY:2};u.mapX=5;u.features.move=0;
+	assert(traffic.finishPendingStep(u));assert.equal(result().decisionId,101);assert.equal(result().status,'resolved');assert(result().matches);
+	assert.equal(Trace.pendingTactical.size,0);assert(u.aiControl.macroMove,'trace must not modify scheduler state');
+	reset(4);const b={...a,to:[7,2],expected:{...a.expected,pos:[7,2],move:1}};
+	Trace.dispatch(u,b,'attempt',null,102);u.aiControl.macroMove={target:[7,2]};
+	traffic.getState(u).pendingStep={fromX:4,fromY:2,toX:5,toY:2};u.mapX=5;u.features.move=3;
+	traffic.finishPendingStep(u);assert.equal(Trace.pendingTactical.size,1,'non-final step stays pending');
+	let ended=0;context.GameRunController={scheduleEndTurn(){ended++;}};
+	ai.availableUnits=[];ai.passStage=ai.maxPassStages;AI.prototype.pass.call(ai,true);
+	assert.equal(ended,1);ai.passStage=1;assert.equal(result().status,'interrupted');assert.equal(result().matches,null);
+	assert.equal(result().actual.move,3);assert.equal(Trace.pendingTactical.size,0);
+	Trace.dispatch(u,b,'attempt',null,103);context.ScenarioEvents.roundIndex++;
+	u.features.move=4;Trace.completeMacroMove(u,'stale');assert.equal(result().actual,null);assert.equal(result().matches,null);
+	context.ScenarioEvents.roundIndex--;
+});
+
 console.log('AI_TACTICAL_CORRECTNESS_PASS');

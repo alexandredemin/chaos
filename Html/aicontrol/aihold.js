@@ -265,7 +265,9 @@ class AIHoldCoordinator
 		const area=this.getArea(order),key=this.areaKey(order);if(!area)return null;
 		const group=this.groups.get(key);
 		const holders=this.getUnits(key);
-		if(group&&holders.length===group.holders.length&&holders.every(h=>group.holders.includes(h)))return group;
+		if(group&&holders.length===group.holders.length&&holders.every(h=>group.holders.includes(h))&&
+			(group.trapSignature===AICellPolicy.movementTrapSignature()||![...group.assignments.values()].some(a=>!a||a.fallback))&&
+			![...group.assignments].some(([u,a])=>a&&!AICellPolicy.slotAllowed(u,a.x,a.y)))return group;
 		return this.rebuild(key,area,holders);
 	}
 	/**
@@ -335,7 +337,7 @@ class AIHoldCoordinator
 
 	rebuild(key,area,holders)
 	{
-		const group={area,holders,assignments:new Map(),previousAssignments:new Map(),epoch:this.epoch,turnStamp:this.turnStamp};
+		const group={area,holders,assignments:new Map(),previousAssignments:new Map(),trapSignature:AICellPolicy.movementTrapSignature(),epoch:this.epoch,turnStamp:this.turnStamp};
 		this.groups.set(key,group);
 		group.approach=this.prepareApproach(area,holders);
 		const options=new Map(),remaining=new Set(holders);
@@ -350,7 +352,7 @@ class AIHoldCoordinator
 				const occupant=getUnitAtMap(c.x,c.y);
 				if(occupant&&!holders.includes(occupant))continue;
 				const policy=AICellPolicy.assess(unit,c.x,c.y);
-				if(policy.blocked)continue;
+				if(!policy.slotAllowed)continue;
 				const b=area.breakdown(unit,c.x,c.y),d=dmap[c.y]?.[c.x];
 				if(!b||d==null||d<0)continue;
 				const directionBonus=this.directionBonus(area,unit,c,group.approach,b);
@@ -374,7 +376,8 @@ class AIHoldCoordinator
             const assignment={x:p.cell.x,y:p.cell.y,score:p.utility,components:{...p.b,directionBonus:p.directionBonus,keepBonus:p.keepBonus,congestion:this.congestion(p.cell,used)},epoch:this.epoch};
 			group.assignments.set(unit,assignment);used.push(p.cell);remaining.delete(unit);
 		}
-		for(const unit of remaining)group.assignments.set(unit,{x:unit.mapX,y:unit.mapY,score:0,components:null,epoch:this.epoch});
+		for(const unit of remaining)group.assignments.set(unit,AICellPolicy.slotAllowed(unit,unit.mapX,unit.mapY)?
+			{x:unit.mapX,y:unit.mapY,score:0,components:null,epoch:this.epoch,fallback:true}:null);
 		this.assignFocus(group);
 		return group;
 	}
