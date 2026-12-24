@@ -129,9 +129,10 @@ class Entity extends BaseUnit
         return features;
     }
 
+    // Extra route penalty, not the physical cost of a normal step.
     evaluateStep(unit)
     {
-        return 1;
+        return 0;
     }
 
     onBeforeStepIn(unit, callback=null)
@@ -338,7 +339,8 @@ class FireEntity extends Entity
 
     evaluateStep(unit)
     {
-        return 100;
+        // Entry damage is a hazard, not a MOVE debit (AICellPolicy).
+        return 0;
     }
 
     onStepIn(unit)
@@ -520,7 +522,8 @@ class GlueBlobEntity extends Entity
             hideArrows();
             cam.startFollow(this);
             let lm = new LossesAnimationManager(this.scene, 200, 200);
-            lm.playAt(this.x,this.y,this,null,null,config);
+            lm.playAt(this.x,this.y,this,()=>callback?.(false),null,config);
+            return null;
         }
         else
         {  
@@ -962,8 +965,8 @@ class DoorEntity extends Entity
 
 	evaluateStep(unit)
 	{
-		if(LockSystem.isLocked(this) && !LockSystem.canUnlock(unit,this)) return false;
-		return 1;
+		if(!this.features.open && LockSystem.isLocked(this) && !LockSystem.canUnlock(unit,this)) return false;
+		return 0;
 	}
 
 	openForUnit(unit,onComplete=null)
@@ -1115,7 +1118,7 @@ class MonsterGeneratorEntity extends Entity
 		if(this.features.generatorId === undefined) this.features.generatorId = null;
 		if(this.features.generator === undefined) this.features.generator = null;
 		if(this.features.passable == null) this.features.passable = true;
-		if(this.features.stepCost == null) this.features.stepCost = 1;
+		if(this.features.stepCost == null) this.features.stepCost = 0;
 		const generator = this.features.generator;
 		if(generator == null) return;
 		if(generator.spawnedTotal == null) generator.spawnedTotal = 0;
@@ -1193,10 +1196,8 @@ class MonsterGeneratorEntity extends Entity
 
 	evaluateStep(unit)
 	{
-		if(this.features.passable !== true) return 10000;
-		const stepCost = Number(this.features.stepCost);
-		if(!Number.isFinite(stepCost) || stepCost <= 0) return 1;
-		return stepCost;
+		// Legacy stepCost is serialized but was never spent by Unit.stepTo.
+		return this.features.passable === true ? 0 : false;
 	}
 
 	getGeneratorConfig()

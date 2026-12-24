@@ -75,3 +75,6 @@ CORE-D010/EXP-023: local MOVE/JUMP/ESCAPE Web/Glue vs global heuristic route cos
 ## PERF-001 — P1 Animation Lifecycle Correctness (реализовано; browser validation открыта)
 
 Временные эффекты освобождать после выполнения, без pool. Источник накопления подтверждён в исходном коде и диагностике пользователя (EXP-026). Реализация INF-D010, `animation.js`, `flowwatchdog.js`, `tests/animation_lifecycle.test.js`. Успех в реальном браузере: inactive animations и число scene objects не растут пропорционально накопленным атакам/кастам; после окончания действия нет оставшихся временных tweens/emitters. Heap может колебаться; FPS/GC и background throttling требуют отдельных измерений, если проблемы сохранятся.
+
+## AI-062 — TC3 Movement & Pathfinding Correctness (реализовано; browser validation открыта)
+CORE-D012/EXP-027. Door freeze, exact movement, route estimates and reverse search, blockers, threat/coverage, runtime stacked exit hooks. Check real games and tournament traces before Defensive Tactics. Still planned separately: multi-unit coordination, full set of special tactical operations, adaptive operations, and any further tuning of stochastic/traffic route heuristics.

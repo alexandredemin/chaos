@@ -11,11 +11,11 @@ class AIHoldArea
         this.allowedCells=allowedCells?new Set(allowedCells.map(k=>Array.isArray(k)?this.key(k[0],k[1]):k)):null;
 		this.cells=[];this.keys=new Set();this.entries=[];this.entryBand=[];
 		this.fireMasks=new Map();this.meleeMasks=new Map();this.fireProtection=new Map();this.externalExposure=new Map();this.meleeProtection=new Map();
-		this.unitScores=new WeakMap();
+		this.unitScores=new WeakMap();this.terrainSignature=AICellPolicy.terrainSignature();
 		this.buildGeometry();this.buildMatrices();
 	}
 	key(x,y){return y*map.width+x;}
-	contains(x,y){return this.keys.has(this.key(x,y));}
+	contains(x,y){return x>=0&&y>=0&&x<map.width&&y<map.height&&this.keys.has(this.key(x,y));}
 	passable(x,y)
 	{
 		if(x<0||y<0||x>=map.width||y>=map.height)return false;
@@ -147,26 +147,26 @@ class AIHoldArea
 	}
 	positionsFrom(x,y,maxCost,unit)
 	{
-		// Weighted local Dijkstra: Web/Glue penalties affect a unit's usable firing/melee positions.
-		const result=[],queue=[[x,y,0]],best=new Map([[this.key(x,y),0]]);
-		while(queue.length)
+		// One-turn geometry, ignoring current occupants for hypothetical slots.
+		const result=[],queue=[[x,y,0]],seen=new Set([this.key(x,y)]);
+		const policies=new Map(),policyAt=(x,y)=>{
+			const k=this.key(x,y);
+			if(!policies.has(k))policies.set(k,AICellPolicy.assess(unit,x,y));
+			return policies.get(k);
+		};
+		const options={policyAt,onUnit:()=>true};
+		for(let i=0;i<queue.length;i++)
 		{
-			queue.sort((a,b)=>a[2]-b[2]);
-			const [px,py,d]=queue.shift();if(d>best.get(this.key(px,py)))continue;
-			result.push([px,py]);if(d>=maxCost)continue;
+			const [px,py,d]=queue[i];result.push([px,py]);
+			if(d>=maxCost)continue;
 			for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)
 			{
 				if(!dx&&!dy)continue;
 				const nx=px+dx,ny=py+dy,k=this.key(nx,ny);
-				if(!this.contains(nx,ny))continue;
-				const policy=AICellPolicy.assess(unit,nx,ny);
-				if(policy.blocked)continue;
-				// Web/Glue impose their movement penalty when LEAVING a cell, not on entry.
-				const departure=AICellPolicy.assess(unit,px,py);
-				const cost=1+Math.floor(departure.movePenalty+.5)*Math.max(1,unit.config?.features?.move||1);
-				const nd=d+cost;
-				if(nd>maxCost||nd>=(best.get(k)??Infinity))continue;
-				best.set(k,nd);queue.push([nx,ny,nd]);
+				if(!this.contains(nx,ny)||seen.has(k))continue;
+				const cost=AICellPolicy.tacticalTransitionCost(unit,px,py,nx,ny,options);
+				if(cost==null||d+cost>maxCost)continue;
+				seen.add(k);queue.push([nx,ny,d+cost]);
 			}
 		}
 		return result;
@@ -175,13 +175,17 @@ class AIHoldArea
 	{
 		const fire=kind==='fire',points=fire?this.entries:this.entryBand;
 		if(!points.length)return new Uint32Array(0);
-		const move=Math.max(0,unit.config?.features?.move||0);
+		const move=AICellPolicy.nextTurnMove(unit);
 		// For FIRE allow step-out / shoot / step-back; for melee allow movement + attack.
-		const attackCost=unit.features?.attackCost??unit.config?.features?.attackCost??move;
-		const steps=fire?Math.floor(move/2):Math.max(0,move-attackCost);
+		// Unit.atackTo needs positive MOVE, not the entire attackCost;
+		// the charge is clamped at zero after execution.
+		const steps=fire?Math.floor(move/2):Math.max(0,move-1);
 		const mask=new Uint32Array(this.maskLength(points.length));
+		if(!fire&&(move<=0||(unit.config?.features?.attackPoints??unit.features?.attackPoints??0)<=0))return mask;
 		for(const [x,y] of this.positionsFrom(c.x,c.y,steps,unit))
 		{
+			// Traps cannot provide a melee origin or a shoot-and-return position.
+			if(AICellPolicy.assess(unit,x,y).movementTrap)continue;
 			const part=(fire?this.fireMasks:this.meleeMasks).get(this.key(x,y));if(!part)continue;
 			for(let i=0;i<points.length;i++)
 			{
@@ -246,6 +250,8 @@ class AIHoldCoordinator
 	getArea(order)
 	{
 		this.syncTurn();if(!AIOrder.is(order,'hold'))return null;
+		const revision=typeof MapVisualSystem!=='undefined'?MapVisualSystem.geometryRevision:0;
+		if(this.geometryRevision!==revision){this.geometryRevision=revision;this.areas.clear();this.groups.clear();}
 		const key=this.areaKey(order);if(!key)return null;
 		if(!this.areas.has(key))
 		{
@@ -257,7 +263,12 @@ class AIHoldCoordinator
 			this.areas.set(key,new AIHoldArea(this.ai,center,s.areaMode==='assembly'?'assembly':s.areaMode==='graphZone'?'graphZone':s.areaMode==='room'?'room':'radius',
                 s.radius||this.config.defaultRadius,this.config,graph?.areaZone||null,s.zoneId||null,s.allowedCells||null));
 		}
-		return this.areas.get(key);
+		const area=this.areas.get(key),signature=AICellPolicy.terrainSignature();
+		if(area.terrainSignature!==signature)
+		{
+			area.terrainSignature=signature;area.unitScores=new WeakMap();area.approach=null;
+		}
+		return area;
 	}
 	getUnits(key){return this.ai.player.units.filter(u=>u&&!u.died&&AIOrder.is(this.effectiveOrder(u),'hold')&&this.areaKey(this.effectiveOrder(u))===key);}
 	getGroup(unit,order)
@@ -266,7 +277,7 @@ class AIHoldCoordinator
 		const group=this.groups.get(key);
 		const holders=this.getUnits(key);
 		if(group&&holders.length===group.holders.length&&holders.every(h=>group.holders.includes(h))&&
-			(group.trapSignature===AICellPolicy.movementTrapSignature()||![...group.assignments.values()].some(a=>!a||a.fallback))&&
+			(group.trapSignature===AICellPolicy.terrainSignature()||![...group.assignments.values()].some(a=>!a||a.fallback))&&
 			![...group.assignments].some(([u,a])=>a&&!AICellPolicy.slotAllowed(u,a.x,a.y)))return group;
 		return this.rebuild(key,area,holders);
 	}
@@ -337,7 +348,7 @@ class AIHoldCoordinator
 
 	rebuild(key,area,holders)
 	{
-		const group={area,holders,assignments:new Map(),previousAssignments:new Map(),trapSignature:AICellPolicy.movementTrapSignature(),epoch:this.epoch,turnStamp:this.turnStamp};
+		const group={area,holders,assignments:new Map(),previousAssignments:new Map(),trapSignature:AICellPolicy.terrainSignature(),epoch:this.epoch,turnStamp:this.turnStamp};
 		this.groups.set(key,group);
 		group.approach=this.prepareApproach(area,holders);
 		const options=new Map(),remaining=new Set(holders);

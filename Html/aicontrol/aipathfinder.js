@@ -83,7 +83,7 @@ class AIPathfinder
                 const edge=options.transitionCost
                     ?options.transitionCost(cur.x,cur.y,x,y,edgeOptions)
                     :AICellPolicy.transitionCost(unit,cur.x,cur.y,x,y,edgeOptions);
-                if(edge==null)continue;
+                if(!Number.isFinite(edge)||edge<1)continue;
                 const steps=cur.steps+1,cell=y*width+x,k=cell+(bounded?steps*stride:0);
                 const g=cur.g+edge;
                 if(g>maxCost+1e-9||g>=costs[k])continue;

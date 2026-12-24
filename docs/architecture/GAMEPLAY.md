@@ -44,3 +44,6 @@ Portal, Throw, Fireball, Jump, Lightning уничтожают sprite/image/graph
 Normal completion отложен на microtask, чтобы Phaser 3.55.2 закончил текущую итерацию обновления; освобождение ресурсов предшествует gameplay callback. Scene shutdown/destroy и cancellation AsyncGuard отменяют активные эффекты без новых действий; timeout при Tournament остаётся ошибкой серии, в обычной игре восстанавливает callback. Это runtime, не DeveloperTools; fast path без графики, RNG и правила не изменены.
 
 См. [решения](../decisions/GAMEPLAY.md) и [инварианты](../development/INVARIANTS.md).
+
+### TC3: movement cost
+Unit.stepTo списывает ровно 1 MOVE после успешных before-step-in hooks; обычные сущности не создают дополнительного расхода. evaluateStep — AI route heuristic (0 для обычной сущности, false для запрета, numeric delay только при реальном препятствии); fire entry damage — отдельный hazard. Door opening/unlock не оплачиваются MOVE отдельно. Monster generator stepCost в старых saves не интерпретируется как расход: passable=true -> 0 extra, false -> blocker. processEntityStepOut обрабатывает все sync-success hooks, а не первый; trap в стеке с обычным предметом не пропускается. Animated Glue escape ждёт LossesAnimation callback как Web; оба режима заканчивают попытку без displacement. Урон, шанс escape, иммунитеты и правила боя не изменялись.

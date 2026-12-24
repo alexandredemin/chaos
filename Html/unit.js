@@ -297,8 +297,9 @@ class Unit extends BaseUnit
             if(result != null)
             {
                 guarded.cancel();
-                if(result !== true) canStep = false;
-                break;
+                // A harmless entity must not hide another entity's exit hook.
+                if(result !== true){canStep = false;break;}
+                continue;
             }
             return;
         }

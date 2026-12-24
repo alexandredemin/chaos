@@ -286,7 +286,7 @@ const MAP_GENERATION_CONFIG = {
 					behavior: { minGoalDistance: 14, maxGoalDistance: 36, aggroRadius: 7, pursuitRadius: 14, targetAggression: 1, travelAggression: 3, combatAggression: 6 } }
 			],
 
-			visual: { visualSprite: 'hole', visualScale: 1, visualFrame: 0, visualOriginMode: 'center', depthOffset: -40, blocksLOS: false, passable: true, stepCost: 1, destructible: false }, // Visual/physical properties of the generator entity itself.
+			visual: { visualSprite: 'hole', visualScale: 1, visualFrame: 0, visualOriginMode: 'center', depthOffset: -40, blocksLOS: false, passable: true, stepCost: 0, destructible: false }, // Visual/physical properties of the generator entity itself.
 			spawn: { enabled: true, minSpawnRadius: 1, spawnRadius: 2, allowPassableEntityCells: false }, // Spawn search radius and cell-occupancy policy.
 			strongSpawnEffect: { type: 'burst', initialScale: .2, launchScale: .7, overshootScale: 1.1, jumpHeight: 6, launchDuration: 120,
 				moveDuration: 250, settleDuration: 90, staggerDelay: 100, playMoveAnimation: true }, // Visual effect for strong generated monsters.

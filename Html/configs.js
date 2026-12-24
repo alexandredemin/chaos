@@ -109,7 +109,7 @@ const entityConfigs = {
 			health: 1,
 			blocksLOS: false,
 			passable: true,
-			stepCost: 1,
+			stepCost: 0,
 			destructible: false, // Reserved for the future damageable-entity system.
 			visualSprite: 'hole',
 			visualScale: 1.0,

@@ -22,9 +22,9 @@ class AIPlannerMatrixAdapter
 	build(state)
 	{
 		return this.withState(state,unit => {
-			const data=this.ai.getMultiSourceDistanceMap(unit,[[state.x,state.y]],{trackParents:true,tacticalMove:true,maxDist:Math.max(1,state.move),onCell:cell=>{
+			const data=this.ai.getMultiSourceDistanceMap(unit,[[state.x,state.y]],{trackParents:true,tacticalMove:true,maxDist:Math.max(0,state.move),onCell:cell=>{
 				if(state.visited?.has(cell.join(','))){if(cell[0]!==state.x||cell[1]!==state.y)this.planner.moveCycleRejected++;return false;}
-				return this.ai.canMacroMoveThroughCell(unit,cell[0],cell[1]);
+				return true; // Physical transition checks all occupants.
 			}}),dmap=data.distances;
 			let places=this.ai.getAvailableCells(dmap,unit,null,true).filter(p=>p.dist>=0&&p.dist<=state.move);
 			if(!places.some(p=>p.cell[0]===state.x&&p.cell[1]===state.y)) places.unshift({cell:[state.x,state.y],dist:0});
@@ -35,7 +35,7 @@ class AIPlannerMatrixAdapter
 			for(const p of places)
 			{
 				if(p.webWeight==null)p.webWeight=0;
-				// Weighted distance ranks routes; only physical steps consume MOVE.
+				// One-turn Dijkstra now measures physical steps, not route weights.
 				p.path=this.planner.movementPath(state,p.cell,data.parents)||[];
 				p.remainingMove=p.path.length&&AICellPolicy.assess(unit,...p.cell).movementTrap?0:Math.max(0,state.move-p.path.length);
 				const remainingMove=p.remainingMove;
@@ -457,12 +457,12 @@ class AITurnPlanner
 		ctx.moveCandidates=this.generateMoveCandidates(state,ctx);return ctx;
 	}
 
-	informativeBest(places,key,state)
+	informativeBest(places,key,state,allowFlatPositive=false)
 	{
 		const eligible=places.filter(p=>p.dist>0&&p.dist<=state.move&&Number.isFinite(p[key]));if(!eligible.length)return null;
 		let min=Infinity,max=-Infinity;for(const p of eligible){min=Math.min(min,p[key]);max=Math.max(max,p[key]);}
 		// One legal cell is informative even though min === max.
-		if(eligible.length>1&&max-min<=AI_MATRIX_EPS)return null;
+		if(eligible.length>1&&max-min<=AI_MATRIX_EPS&&!(allowFlatPositive&&max>AI_MATRIX_EPS))return null;
 		return eligible.slice().sort((a,b)=>b[key]-a[key]||a.dist-b.dist)[0]||null;
 	}
 
@@ -470,7 +470,7 @@ class AITurnPlanner
 	{
 		if(state.move<=0)return[];
 		const raw=[],add=(p,score,source)=>{if(p&&p.dist>0&&p.dist<=state.move)raw.push({x:p.cell[0],y:p.cell[1],dist:p.dist,score,source});};
-		const best=this.informativeBest(ctx.matrices.places,'goalScore',state);if(best)add(best,best.goalScore,'GOAL');
+		const best=this.informativeBest(ctx.matrices.places,'goalScore',state,true);if(best)add(best,best.goalScore,'GOAL');
 		for(const [key,label] of [['attackScore','ATTACK'],['defenseScore','DEFENSE'],['balancedScore','BALANCED'],['aggressiveScore','AGGRESSIVE'],['cautiousScore','CAUTIOUS'],['criticalScore','CRITICAL']])
 		{const bestProfile=this.informativeBest(ctx.matrices.places,key,state);if(bestProfile)add(bestProfile,bestProfile[key],label);}
 		for(const provider of this.providers)for(const c of provider.getMoveCandidates(state,ctx)||[]){const p=this.adapter.placeAt(ctx.matrices,c.x,c.y);if(p)add(p,c.score,c.source);}

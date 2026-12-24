@@ -39,99 +39,109 @@ class AICellPolicy
 
 	static slotAllowed(unit,x,y){return this.assess(unit,x,y).slotAllowed;}
 
+    // Geometry/passability signature for cached mobility envelopes. Ordinary
+    // passable items do not change movement; lock, hazard and trap changes do.
+    static terrainSignature()
+    {
+        const revision=typeof MapVisualSystem!=='undefined'?MapVisualSystem.geometryRevision:0;
+        const cells=[];
+        for(const e of entities)
+        {
+            const f=e.features||{},lock=f.lock;
+            const trap=this.isMovementTrap(e),damage=this.damageType(e);
+            if(!trap&&!damage&&f.passable!==false&&f.containerType!=='tall'&&!lock?.locked)continue;
+            cells.push([e.mapX,e.mapY,trap?this.trapImmunity(e)||'trap':'',damage||'',
+                f.passable===false,f.containerType==='tall',lock?.locked?lock.type:'',lock?.locked?lock.keyId:'',lock?.locked?!!f.open:false].join(':'));
+        }
+        return revision+'#'+cells.sort().join('|');
+    }
+
+    // Only future-turn envelopes use recovered MOVE. Speed expires in onRecover.
+    static nextTurnMove(unit)
+    {
+        const base=Math.max(0,unit.config?.features?.move??unit.features?.move??0);
+        const speed=unit.states?.find(s=>s.name==='speed'&&s.data?.timeleft>1);
+        return speed?base*Math.max(1,speed.data.multiplier||2):base;
+    }
+
     static assess(unit,x,y)
     {
-        if(x<0||y<0||x>=map.width||y>=map.height)return{blocked:true,reason:'bounds',movePenalty:0,slotPenalty:0,slotAllowed:false};
+        const blocked=reason=>({blocked:true,reason,movePenalty:0,slotPenalty:0,movementTrap:false,slotAllowed:false});
+        if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=map.width||y>=map.height)return blocked('bounds');
         const wall=wallsLayer.getTileAt(x,y);
-        if(wall?.properties?.collides===true)return{blocked:true,reason:'wall',movePenalty:0,slotPenalty:0,slotAllowed:false};
-        let movePenalty=0,slotPenalty=0,movementTrap=false;
+        if(wall?.properties?.collides===true)return blocked('wall');
+        let movePenalty=0,slotPenalty=0,movementTrap=false,reason=null;
         for(const entity of Entity.getEntitiesAtMap(x,y)||[])
         {
-            // A movement trap consumes MOVE on entry and blocks exit until escape.
+            // Collect all capabilities even if a different entity blocks entry.
             const trap=this.isMovementTrap(entity,unit);
             if(trap)movementTrap=true;
             const damageType=this.damageType(entity);
-            if(damageType!=null)
-            {
-                if(!this.immune(unit,damageType))return{blocked:true,reason:'entryDamage:'+damageType,movePenalty:0,slotPenalty:0,slotAllowed:false};
-                // Immunity to an entry hazard also removes its artificial traversal cost.
-                // Each damage type must implement corresponding runtime immunity.
-                continue;
-            }
-            if(typeof entity.canStepOn==='function'&&entity.canStepOn(unit)!==true)
-                return{blocked:true,reason:'entity',movePenalty:0,slotPenalty:0,slotAllowed:false};
+            if(damageType!=null&&!this.immune(unit,damageType))reason=reason||'entryDamage:'+damageType;
+            if(typeof entity.canStepOn==='function'&&entity.canStepOn(unit)!==true)reason=reason||'entity';
             if(typeof entity.evaluateStep==='function')
             {
                 const extra=entity.evaluateStep(unit);
-                if(extra===false)return{blocked:true,reason:'entity',movePenalty:0,slotPenalty:0,slotAllowed:false};
-                if(Number.isFinite(extra))
+                if(extra===false)reason=reason||'entity';
+                else if(Number.isFinite(extra)||extra===Infinity)
                 {
-                    movePenalty+=Math.max(0,extra);
-                    // Web and Glue cost movement / control without causing on-entry HP damage.
-                    // Spider immunity is already encoded in WebEntity.evaluateStep(unit).
-                    if(trap)
-                        slotPenalty+=Math.max(0,extra)*.5;
+                    movePenalty+=Math.max(0,extra); // Route heuristic only.
+                    if(trap)slotPenalty+=Math.max(0,extra)*.5;
                 }
             }
-            // Future non-damaging entities can declare their own defensive-slot cost.
             const explicit=entity.features?.aiSlotPenalty??entity.config?.features?.aiSlotPenalty;
             if(Number.isFinite(explicit))slotPenalty+=Math.max(0,explicit);
         }
-        return{blocked:false,reason:null,movePenalty,slotPenalty,movementTrap,slotAllowed:!movementTrap};
+        return{blocked:reason!=null,reason,movePenalty,slotPenalty,movementTrap,slotAllowed:reason==null&&!movementTrap};
     }
 
-    // Current-turn movement cannot expand through a cell whose onStepOut
-    // attempts to break the trap instead of moving. Long routes still use transitionCost.
-    static tacticalTransitionCost(unit,fromX,fromY,toX,toY,options={})
+    // Both searches use the same directed legality; entry danger must not
+    // prevent an actual occupant from escaping a hazardous/now-locked cell.
+    static edgeInfo(unit,fx,fy,tx,ty,options)
     {
-        const from=options.policyAt?options.policyAt(fromX,fromY):this.assess(unit,fromX,fromY);
-        if(from.movementTrap)return null;
-        return this.transitionCost(unit,fromX,fromY,toX,toY,options);
-    }
-
-    /**
-     * Shared *directed* AI movement edge cost (fromX,fromY) -> (toX,toY).
-     * Web/Glue are charged when LEAVING the source cell, not when entering
-     * the destination. The ordinary step always costs one movement point.
-     *
-     * This is the cost model used by Dijkstra, tactical MOVE, global MOVE_TO
-     * A* and macro-MOVE A*. Risk, when supplied, is charged at the destination
-     * (it represents exposure at a new position, not a movement penalty).
-     *
-     * `options` keeps special-purpose occupancy rules outside the cost model:
-     *   policyAt(x,y), occupantAt(x,y), entitiesAt(x,y) - optional caches
-     *   onEntity(entity), onUnit(unit) - legacy Dijkstra callbacks
-     *   occupantCost(occupant,toX,toY) - custom A* occupancy cost, null=blocked
-     *   canEnter(x,y), penaltyMap, riskPenalty(toX,toY,fromX,fromY)
-     *
-     * Returns null for a forbidden transition, otherwise a nonnegative cost.
-     */
-    static transitionCost(unit,fromX,fromY,toX,toY,options={})
-    {
+        if(Math.max(Math.abs(tx-fx),Math.abs(ty-fy))!==1)return null;
         const policyAt=options.policyAt||((x,y)=>this.assess(unit,x,y));
-        const from=policyAt(fromX,fromY),to=policyAt(toX,toY);
-        if(from.blocked||to.blocked)return null;
-        if(options.canEnter&&options.canEnter(toX,toY)===false)return null;
-        const move=Math.max(1,unit.config?.features?.move||1);
-        let cost=1;
-        // Preserve legacy getDistanceMap(onEntity) semantics: such callbacks
-        // explicitly control entities, without movement penalties.
-        if(!options.onEntity)
-            cost+=Math.floor(from.movePenalty+.5)*move;
+        const from=policyAt(fx,fy),to=policyAt(tx,ty);
+        const actualDeparture=fx===unit.mapX&&fy===unit.mapY&&from.reason!=='wall'&&from.reason!=='bounds';
+        if(to.blocked||from.blocked&&!actualDeparture)return null;
+        if(options.canEnter&&options.canEnter(tx,ty)===false)return null;
         if(options.onEntity)
         {
-            const entities=options.entitiesAt?options.entitiesAt(toX,toY):Entity.getEntitiesAtMap(toX,toY)||[];
-            if(entities.some(e=>options.onEntity(e)===false))return null;
+            const list=options.entitiesAt?options.entitiesAt(tx,ty):Entity.getEntitiesAtMap(tx,ty)||[];
+            if(list.some(e=>options.onEntity(e)===false))return null;
         }
-        const occupant=options.occupantAt
-            ?options.occupantAt(toX,toY)
-            :getUnitAtMap(toX,toY,unit.player);
+        return{from,to};
+    }
+
+    // Real one-turn MOVE cost. No route/risk/occupancy penalty spends MOVE.
+    // Occupied cells are forbidden unless a hypothetical caller explicitly
+    // ignores occupants (threat/coverage); traffic is a separate action.
+    static tacticalTransitionCost(unit,fx,fy,tx,ty,options={})
+    {
+        const edge=this.edgeInfo(unit,fx,fy,tx,ty,options);
+        if(!edge||edge.from.movementTrap)return null;
+        const occupant=options.occupantAt?options.occupantAt(tx,ty):getUnitAtMap(tx,ty);
+        if(occupant&&occupant!==unit&&!occupant.died&&(!options.onUnit||options.onUnit(occupant)===false))return null;
+        return 1;
+    }
+
+    // Weighted multi-turn route estimate: ordinary steps + departure delay
+    // (e.g. escaping Web/Glue) + optional occupancy and destination risk.
+    // A numeric evaluateStep is a heuristic, never a physical MOVE debit.
+    static transitionCost(unit,fx,fy,tx,ty,options={})
+    {
+        const edge=this.edgeInfo(unit,fx,fy,tx,ty,options);
+        if(!edge)return null;
+        const move=Math.max(1,unit.config?.features?.move||1);
+        let cost=1;
+        if(!options.onEntity)cost+=Math.floor(edge.from.movePenalty+.5)*move;
+        const occupant=options.occupantAt?options.occupantAt(tx,ty):getUnitAtMap(tx,ty,unit.player);
         if(occupant&&occupant!==unit&&!occupant.died)
         {
             if(options.occupantCost)
             {
-                const extra=options.occupantCost(occupant,toX,toY);
-                if(extra==null||extra===false)return null;
+                const extra=options.occupantCost(occupant,tx,ty);
+                if(!Number.isFinite(extra)||extra<0)return null;
                 cost+=extra;
             }
             else if(options.onUnit)
@@ -140,8 +150,9 @@ class AICellPolicy
             }
             else cost+=(occupant.player===unit.player?move:(occupant.config?.features?.health||1)*move);
         }
-        if(options.penaltyMap)cost+=Number(options.penaltyMap[toY]?.[toX]||0);
-        if(options.riskPenalty)cost+=Number(options.riskPenalty(toX,toY,fromX,fromY)||0);
-        return Number.isFinite(cost)&&cost>=0?cost:null;
+        const penalty=Number(options.penaltyMap?.[ty]?.[tx]||0);
+        const risk=options.riskPenalty?Number(options.riskPenalty(tx,ty,fx,fy)||0):0;
+        if(!Number.isFinite(penalty)||!Number.isFinite(risk)||penalty<0||risk<0)return null;
+        return Number.isFinite(cost+penalty+risk)?cost+penalty+risk:null;
     }
 }

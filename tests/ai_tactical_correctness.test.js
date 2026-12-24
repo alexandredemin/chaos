@@ -306,4 +306,190 @@ check('TC2: successful traffic-interrupted macro recorded immediately; incomplet
 	context.ScenarioEvents.roundIndex--;
 });
 
+// TC3: exact physical MOVE vs weighted strategic distance.
+for(const f of ['configs.js','entityfeatures.js','item.js'])run(fs.readFileSync(path.join(root,f),'utf8'));
+context.clone=v=>JSON.parse(JSON.stringify(v));
+const Pathfinder=run('AIPathfinder'),ThreatTC3=run('AIThreatSystem'),AreaTC3=run('AIHoldArea');
+const kindsTC3={door:'DoorEntity',monster_generator:'MonsterGeneratorEntity',item:'ItemEntity',chest:'ContainerEntity',pentagram:'PentagramEntity',frog:'FrogEntity',mushroom:'MushroomEntity',fire:'FireEntity'};
+function terrainTC3(name,x,y=2,features={}){
+	const e=Object.assign(Object.create(run(kindsTC3[name]||'Entity').prototype),{
+		mapX:x,mapY:y,config:entityConfigs[name],features:{...entityConfigs[name].features,...features},
+		setDepthFromBottom(){},die(){entities.splice(entities.indexOf(this),1);}
+	});
+	entities.push(e);return e;
+}
+const edgesTC3=(x,y,nx,ny)=>[Policy.tacticalTransitionCost(u,x,y,nx,ny),Policy.transitionCost(u,x,y,nx,ny)];
+check('TC3: all ordinary real entity types debit exactly one MOVE per step',()=>{
+	for(const [name,features] of [
+		['door',{open:true}],['door',{open:false}],['item',{}],['chest',{containerType:'low'}],
+		['pentagram',{}],['frog',{}],['mushroom',{}],['monster_generator',{passable:true,stepCost:10}]
+	]){
+		reset(3,2);const e=terrainTC3(name,4,2,features);
+		if(name==='door'&&!e.features.open)e.openForUnit=(unit,cb)=>{e.features.open=true;cb(true);};
+		assert.deepEqual(edgesTC3(3,2,4,2),[1,1],name+' entry');
+		assert.deepEqual(edgesTC3(4,2,5,2),[1,1],name+' exit');
+		assert.equal(ai.getMultiSourceDistanceMap(u,[[3,2]],{tacticalMove:true,maxDist:2}).distances[2][5],2,name);
+		const path=ai.findMacroMovePath(u,[5,2]);assert.equal(path.length,2,name);
+		assert(ai.validMacroMovePath(u,[5,2],path),name);
+		u.stepTo(4,2);assert.equal(u.features.move,1,name+' actual entry');assert.equal(u.mapX,4);
+		u.stepTo(5,2);assert.equal(u.features.move,0,name+' actual exit');assert.equal(u.mapX,5);
+	}
+	for(const move of [1,2,3,6]){
+		reset(4,move);terrainTC3('door',4,2,{open:true});
+		const p=plan([7,2]).plan();assert.equal(p.actions[0].type,'move');
+		assert(execute(p).matches);assert(u.mapX>4);
+	}
+	reset(4,1);terrainTC3('door',4,2,{open:true});terrainTC3('item',4);terrainTC3('pentagram',4);
+	assert.deepEqual(edgesTC3(4,2,5,2),[1,1]);u.stepTo(5,2);assert.equal(u.mapX,5);assert.equal(u.features.move,0);
+});
+check('TC3: impassable endpoints, locked doors and immune fire',()=>{
+	for(const [name,features] of [['door',{open:false,lock:{locked:true,type:'scenario'}}],['door',{open:false,lock:{locked:true,type:'key',keyId:'red'}}],['monster_generator',{passable:false}],['chest',{containerType:'tall'}]]){
+		reset(3,5);const e=terrainTC3(name,4,2,features);
+		assert.deepEqual(edgesTC3(3,2,4,2),[null,null],name);
+		assert.equal(ai.getMultiSourceDistanceMap(u,[[3,2]]).distances[2][4],-1,name);
+		assert.equal(Pathfinder.findPath(u,[3,2],[5,2]),null,name);
+		assert(!ai.findMacroMovePath(u,[4,2]),name);
+		if(name==='door'&&features.lock.type==='key'){
+			u.features.items=[{uid:'key_wrong',configName:'key',params:{keyId:'blue'}}];
+			assert(Policy.assess(u,4,2).blocked);
+			u.features.items=[{uid:'key_right',configName:'key',params:{keyId:'red'}}];
+			assert.deepEqual(edgesTC3(3,2,4,2),[1,1]);
+		}
+		if(name==='door'){e.features.open=true;assert.deepEqual(edgesTC3(3,2,4,2),[1,1]);}
+	}
+	reset(3,3);terrainTC3('fire',4);assert.deepEqual(edgesTC3(3,2,4,2),[null,null]);
+	u.features.fireImmunity=true;assert.deepEqual(edgesTC3(3,2,4,2),[1,1]);u.stepTo(4,2);assert.equal(u.features.health,3);assert.equal(u.features.move,2);
+	u.features.fireImmunity=false;assert.deepEqual(edgesTC3(4,2,5,2),[1,1]);
+});
+check('TC3: equal positive progress still provides a legal tactical candidate',()=>{
+	reset(4,1);terrainTC3('door',4,2,{open:true});
+	floor.delete('3,2');floor.add('5,1');
+	const q=plan([7,2]),root=q.rootState();
+	const p=q.informativeBest([{dist:1,goalScore:1,cell:[5,1]},{dist:1,goalScore:1,cell:[5,2]}],'goalScore',root,true);
+	assert(p&&p.goalScore===1);
+	assert(q.plan().actions.length>0);
+});
+check('TC3: stacked traps cannot be bypassed by harmless exit hooks; animated Glue waits',()=>{
+	for(const name of ['web','glue_blob'])for(const anim of [false,true]){
+		reset(4,3);const e=trap(name,4);terrainTC3('item',4);animated=anim;roll=0;
+		assert.equal(Policy.tacticalTransitionCost(u,4,2,5,2),null);u.stepTo(5,2);
+		assert.equal(u.mapX,4);assert.equal(u.features.move,0);assert(!entities.includes(e));assert.equal(callbacks,1);
+	}
+	reset(4,3);trap('web',4);trap('glue_blob',4);u.features.webImmunity=true;
+	assert(Policy.assess(u,4,2).movementTrap);assert.equal(Policy.tacticalTransitionCost(u,4,2,5,2),null);
+});
+check('TC3: weighted trap exit and reverse Dijkstra, geometric navigator distance, zero MOVE',()=>{
+	reset(2,3);trap('web',4);const start=[2,2],end=[6,2];
+	const d=ai.getMultiSourceDistanceMap(u,[start]).distances;
+	const r=ai.getMultiSourceDistanceMap(u,[end],{reverse:true}).distances;
+	assert.equal(d[2][4],2);assert.equal(d[2][6],4+2*u.config.features.move);
+	assert.equal(r[2][2],d[2][6]);assert.equal(Pathfinder.findPath(u,start,end).cost,d[2][6]);
+	const nav=new Navigator(ai);assert.equal(nav.physicalDistance(u,start,end),4);
+	assert.equal(ai.getMultiSourceDistanceMap(u,[start],{tacticalMove:true,maxDist:0}).distances[2][3],-1);
+	u.features.move=0;assert.equal(ai.getMultiSourceDistanceMap(u,[start],{tacticalMove:true}).distances[2][3],-1);
+	assert.equal(ai.getMultiSourceDistanceMap(u,[start],{maxDist:0}).distances[2][3],1);
+	reset(2,3);trap('web',3);for(let x=2;x<=6;x++)floor.add(x+',1');
+	assert.equal(nav.physicalDistance(u,[2,2],[6,2]),4);
+	const path=Pathfinder.findPath(u,[2,2],[6,2],{riskPenalty:x=>x===3?3:0,maxSteps:4});
+	assert.equal(path.cells.length,4);assert.equal(path.cost,7);
+});
+check('TC3: next-turn speed, JUMP landing passability and dynamic threat invalidation',()=>{
+	reset(2,3,jump);u.config.features.move=2;u.states=[{name:'speed',data:{timeleft:2,multiplier:2}}];
+	assert.equal(Policy.nextTurnMove(u),4);u.states[0].data.timeleft=1;assert.equal(Policy.nextTurnMove(u),2);u.states=[];
+	const t=new ThreatTC3({...ai,player:enemy}),door=terrainTC3('door',4,2,{open:false,lock:{locked:true,type:'scenario'}});
+	assert(!t.buildMobilityEnvelope(u).some(s=>s.x===4&&s.y===2));
+	t.syncDynamicBlockers();const before=t.getEnemyCache(u);
+	door.features.lock.locked=false;t.syncDynamicBlockers();
+	assert.notEqual(t.getEnemyCache(u),before);assert(t.buildMobilityEnvelope(u).some(s=>s.x===4&&s.y===2));
+	u.config.features.move=feats.move;
+});
+// Independent unweighted BFS: only the explicit terrain codes define its rules.
+// Never calls AICellPolicy, AIPathfinder or the production Dijkstra.
+check('TC3: independent BFS oracle on 45 deterministic maps (Dijkstra, A*, macro, threat, HOLD)',()=>{
+	let seed=8245271;const rnd=()=>((seed=Math.imul(seed,1664525)+1013904223|0)>>>0)/4294967296;
+	for(let i=0;i<45;i++){
+		const move=i%7;reset(2,move);floor.clear();
+		u.config.features.move=move;u.features.webImmunity=i%4===0;u.features.fireImmunity=i%5===0;
+		const grid=Array.from({length:map.height},()=>Array.from({length:map.width},()=>Math.floor(rnd()*12)));
+		grid[2][2]=i%2===0?1:0;
+		for(let y=0;y<map.height;y++)for(let x=0;x<map.width;x++){
+			const g=grid[y][x];if(g===2)continue;floor.add(x+','+y);
+			if(g===1)terrainTC3('door',x,y,{open:true});
+			if(g===3)terrainTC3('door',x,y,{open:false,lock:{locked:true,type:'scenario'}});
+			if(g===4)terrainTC3('monster_generator',x,y,{passable:false});
+			if(g===5)terrainTC3('item',x,y);
+			if(g===6)trap('web',x,y);
+			if(g===7)trap('glue_blob',x,y);
+			if(g===8)terrainTC3('fire',x,y);
+			if(g===9)terrainTC3('chest',x,y,{containerType:'tall'});
+			if(g===10)allyAt(x,y,100+y*map.width+x);
+		}
+		const inside=(x,y)=>x>=0&&y>=0&&x<map.width&&y<map.height;
+		const isTrap=g=>g===7||(g===6&&!u.features.webImmunity);
+		const blocked=g=>[2,3,4,9].includes(g)||(g===8&&!u.features.fireImmunity);
+		function bfs(ignoreUnits,restrict=()=>true){
+			const d=grid.map(row=>row.map(()=>-1)),q=[[2,2]];d[2][2]=0;
+			for(let j=0;j<q.length;j++){
+				const [x,y]=q[j],cur=d[y][x];
+				if(cur===move||isTrap(grid[y][x]))continue;
+				for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+					if(!dx&&!dy)continue;const nx=x+dx,ny=y+dy;
+					if(!inside(nx,ny)||!restrict(nx,ny)||d[ny][nx]>=0)continue;
+					const g=grid[ny][nx];if(blocked(g)||(!ignoreUnits&&g===10))continue;
+					d[ny][nx]=cur+1;q.push([nx,ny]);
+				}
+			}
+			return d;
+		}
+		// Independent Bellman-Ford relaxation for weighted directed edges.
+		// Trap strength = unit strength in this fixture, so expected escape
+		// delay is exactly two base-MOVE budgets; risk is paid on entry.
+		const risk=(x,y)=>(x+2*y)%3;
+		function weighted(from,reverse=false){
+			const d=grid.map(row=>row.map(()=>Infinity));d[from[1]][from[0]]=0;
+			for(let iter=0;iter<map.width*map.height;iter++){
+				let changed=false;
+				for(let y=0;y<map.height;y++)for(let x=0;x<map.width;x++){
+					if(blocked(grid[y][x]))continue;
+					for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+						if(!dx&&!dy)continue;const nx=x+dx,ny=y+dy;
+						if(!inside(nx,ny)||blocked(grid[ny][nx]))continue;
+						const [fx,fy,tx,ty]=reverse?[nx,ny,x,y]:[x,y,nx,ny];
+						const cost=1+(isTrap(grid[fy][fx])?2*Math.max(1,move):0)+risk(tx,ty);
+						if(d[y][x]+cost<d[ny][nx]){d[ny][nx]=d[y][x]+cost;changed=true;}
+					}
+				}
+				if(!changed)break;
+			}
+			return d;
+		}
+		if(i%3===0){
+			const opts={onUnit:()=>true,riskPenalty:risk},from=[2,2];
+			for(const reverse of [false,true]){
+				const w=weighted(from,reverse),dm=ai.getMultiSourceDistanceMap(u,[from],{...opts,reverse}).distances;
+				for(let y=0;y<map.height;y++)for(let x=0;x<map.width;x++){
+					const exp=Number.isFinite(w[y][x])?w[y][x]:-1;
+					assert.equal(dm[y][x],exp,'weighted '+i+' '+reverse+' '+x+','+y);
+					const path=Pathfinder.findPath(u,reverse?[x,y]:from,reverse?from:[x,y],opts);
+					assert.equal(path?.cost??-1,exp,'weighted A* '+i+' '+reverse+' '+x+','+y);
+				}
+			}
+		}
+		const expected=bfs(false),actual=ai.getMultiSourceDistanceMap(u,[[2,2]],{tacticalMove:true,maxDist:move}).distances;
+		const threat=new ThreatTC3(ai),envelope=new Set(threat.buildMobilityEnvelope(u).map(s=>s.x+','+s.y)),hyp=bfs(true);
+		const area=new AreaTC3(ai,[2,2],'radius',20),restricted=bfs(true,(x,y)=>area.contains(x,y));
+		const hold=new Set(area.positionsFrom(2,2,move,u).map(s=>s.join(',')));
+		for(let y=0;y<map.height;y++)for(let x=0;x<map.width;x++){
+			const exp=expected[y][x],label='map '+i+' cell '+x+','+y;
+			assert.equal(actual[y][x],exp,label+' Dijkstra');
+			const p=Pathfinder.findPath(u,[2,2],[x,y],{maxSteps:move,maxCost:move,transitionCost:(fx,fy,tx,ty,opts)=>Policy.tacticalTransitionCost(u,fx,fy,tx,ty,opts)});
+			assert.equal(p?.cost??-1,exp,label+' A*');
+			if(exp>0){const macro=ai.findMacroMovePath(u,[x,y]);assert.equal(macro?.length,exp,label+' macro');assert(ai.validMacroMovePath(u,[x,y],macro));}
+			assert.equal(envelope.has(x+','+y),hyp[y][x]>=0,label+' threat');
+			assert.equal(hold.has(x+','+y),restricted[y][x]>=0,label+' HOLD');
+		}
+	}
+	u.config.features.move=feats.move;
+});
+
 console.log('AI_TACTICAL_CORRECTNESS_PASS');

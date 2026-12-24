@@ -293,7 +293,7 @@ class AIGuardCoordinator
 		const target=AIOrder.target(order);
 		if(target==null||target.died)return null;
 		let group=this.groups.get(target);
-		const trapSignature=AICellPolicy.movementTrapSignature();
+		const trapSignature=AICellPolicy.terrainSignature();
 		if(group==null||this.anchorMoved(group,target)||(group.trapSignature!==trapSignature&&[...group.assignments.values()].some(a=>!a||a.fallback))||
 			[...group.assignments].some(([u,a])=>a&&!AICellPolicy.slotAllowed(u,a.x,a.y)))group=this.rebuildGroup(target);
 		this.pruneAssignments(group,target);
@@ -336,7 +336,7 @@ class AIGuardCoordinator
 			const slot=candidates.find(s=>!slots.includes(s)&&AICellPolicy.slotAllowed(guard,s.x,s.y));
 			if(slot)slots.push(slot);
 		}
-		const group={target,anchorX:target.mapX,anchorY:target.mapY,evaluator,slots,trapSignature:AICellPolicy.movementTrapSignature(),assignments:new Map(),epoch:this.epoch,turnStamp:this.turnStamp};
+		const group={target,anchorX:target.mapX,anchorY:target.mapY,evaluator,slots,trapSignature:AICellPolicy.terrainSignature(),assignments:new Map(),epoch:this.epoch,turnStamp:this.turnStamp};
 		this.assignGuards(group,guards);
 		this.groups.set(target,group);
 		return group;

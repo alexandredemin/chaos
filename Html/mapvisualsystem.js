@@ -2,6 +2,8 @@
 // A patch is a list of cells; each cell may independently replace ground and/or wall tiles.
 class MapVisualSystem
 {
+	static geometryRevision=0;
+
 	static applyPatch(patch)
 	{
 		const cells = Array.isArray(patch) ? patch : patch && Array.isArray(patch.cells) ? patch.cells : [];
@@ -44,6 +46,7 @@ class MapVisualSystem
 			this._refreshWallOverlay(Number(parts[0]),Number(parts[1]));
 		}
 
+		if(overlayRefresh.size)this.geometryRevision++;
 		return changed;
 	}
 

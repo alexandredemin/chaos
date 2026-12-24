@@ -435,15 +435,10 @@ class AIControl
 		return this.traffic.canRequestYield(occupant,this.getTrafficPriority(unit));
 	}
 
-	// Compatibility wrapper: callers may supply the actual departure coordinates.
-	// The price of Web/Glue belongs to THAT cell, not the destination.
+	// Physical same-turn edge; movement traps can be entered but not left.
 	macroMoveCellCost(unit,x,y,fromX=unit.mapX,fromY=unit.mapY)
 	{
-		return AICellPolicy.transitionCost(unit,fromX,fromY,x,y,{
-			canEnter:(tx,ty)=>this.canMacroMoveThroughCell(unit,tx,ty),
-			occupantAt:(tx,ty)=>getUnitAtMap(tx,ty),
-			occupantCost:()=>Math.max(1,unit.config?.features?.move||1)
-		});
+		return AICellPolicy.tacticalTransitionCost(unit,fromX,fromY,x,y);
 	}
 
 	findMacroMovePath(unit,target)
@@ -455,9 +450,8 @@ class AIControl
 		const history=this.moveHistory(unit);
 		const result=AIPathfinder.findPath(unit,[unit.mapX,unit.mapY],target,{
 			maxSteps:Math.max(0,unit.features.move),maxCost:Math.max(0,unit.features.move),
-			canEnter:(x,y)=>!history.has(x+','+y)&&this.canMacroMoveThroughCell(unit,x,y),
+			canEnter:(x,y)=>!history.has(x+','+y),
 			occupantAt:(x,y)=>getUnitAtMap(x,y),
-			occupantCost:()=>Math.max(1,unit.config?.features?.move||1),
 			transitionCost:(fx,fy,tx,ty,opts)=>AICellPolicy.tacticalTransitionCost(unit,fx,fy,tx,ty,opts)
 		});
 		return result?result.cells:null;
@@ -899,10 +893,12 @@ class AIControl
         for(let place of stepPlaces) place.distWeight = 0;
         if(goal == null)return;
         if(gDMap == null) gDMap = this.getMultiSourceDistanceMap(unit,[goal],{reverse:true}).distances;
-        let b = gDMap[unit.mapY][unit.mapX];
-        for(let place of stepPlaces)
+        const b=gDMap[unit.mapY]?.[unit.mapX]??-1;
+        for(const place of stepPlaces)
         {
-            place.distWeight = b - gDMap[place.cell[1]][place.cell[0]];
+            const d=gDMap[place.cell[1]]?.[place.cell[0]]??-1;
+            // Never reward the unreachable (-1) sentinel as a shorter route.
+            place.distWeight=b<0?0:d<0?-Math.min(10,b):b-d;
         }
     }
 
@@ -1005,15 +1001,16 @@ class AIControl
             place.dangerWeight = this.threatSystem.getDangerAt(unit,place.cell[0],place.cell[1]);
     }
   
+    // Historical reachable-position footprint (not the active melee threat map).
     getAttackMap(unit, dmap=null)
     {
-        if(dmap == null)dmap = this.getDistanceMap(unit,unit.mapX,unit.mapY,null,null,null,unit.config.features.move); 
+        if(dmap == null)dmap = this.getMultiSourceDistanceMap(unit,[[unit.mapX,unit.mapY]],{tacticalMove:true,maxDist:Math.max(0,unit.features.move)}).distances;
         let startCost = dmap[unit.mapY][unit.mapX];
         let attackMap = [];
         for(let i=0;i<map.height;i++) attackMap[i]=[];
         for(let i=0;i<map.height;i++)
             for(let j=0;j<map.width;j++)
-                if(dmap[i][j] >=0 && dmap[i][j] <= startCost + unit.config.features.move) attackMap[i][j]=unit.features.strength;
+                if(dmap[i][j] >=0 && dmap[i][j] <= startCost + unit.features.move) attackMap[i][j]=unit.features.strength;
                 else attackMap[i][j]=0;
         return attackMap;
     }
@@ -1369,7 +1366,7 @@ class AIControl
      * Use reverse mode for goal-distance gradients and approaching HOLD entrances.
      *
      * options:
-     *   reverse (default false), maxDist (0=unlimited), tacticalMove (forward current-turn only),
+     *   reverse (default false), maxDist (0=unlimited for routes, 0=zero for tactical), tacticalMove (physical MOVE),
      *   onEntity, onUnit,
      *   onCell, penaltyMap, riskPenalty(x,y,fromX,fromY),
      *   occupantAt(x,y), occupantCost(occupant,x,y),
@@ -1385,13 +1382,14 @@ class AIControl
     {
         const width=map.width,height=map.height,size=width*height;
         const {reverse=false,maxDist=0,onEntity=null,onUnit=null,onCell=null,penaltyMap=null,canEnter=null,riskPenalty=null,occupantCost=null}=options;
+        const limit=options.tacticalMove?Math.max(0,options.maxDist??unit.features.move??0):maxDist>0?maxDist:Infinity;
         const edgeCost=options.tacticalMove?AICellPolicy.tacticalTransitionCost:AICellPolicy.transitionCost;
         const dist=new Float64Array(size),sourceIndex=new Int32Array(size);
         dist.fill(Infinity);sourceIndex.fill(-1);
         const parents=options.trackParents?new Int32Array(size).fill(-1):null;
         const heap=new AIDistanceMinHeap();
         const toIndex=(x,y)=>y*width+x;
-        const inBounds=(x,y)=>x>=0&&y>=0&&x<width&&y<height;
+        const inBounds=(x,y)=>Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<width&&y<height;
         // Compute destination occupancy and source exit costs once per visited cell.
         const policies=new Map(),occupants=new Map(),entities=new Map();
         const policyAt=(x,y)=>
@@ -1409,7 +1407,7 @@ class AIControl
         const occupantAt=(x,y)=>
         {
             const k=toIndex(x,y);
-            if(!occupants.has(k))occupants.set(k,options.occupantAt?options.occupantAt(x,y):getUnitAtMap(x,y,unit.player));
+            if(!occupants.has(k))occupants.set(k,options.occupantAt?options.occupantAt(x,y):getUnitAtMap(x,y,options.tacticalMove?null:unit.player));
             return occupants.get(k);
         };
         // Include the source even if it is currently occupied; normal candidate
@@ -1425,7 +1423,7 @@ class AIControl
         {
             const current=heap.pop(),k=current.k;
             if(current.d!==dist[k])continue;
-            if(maxDist>0&&current.d>maxDist)break;
+            if(current.d>=limit)break;
             for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)
             {
                 if(!dx&&!dy)continue;
@@ -1442,7 +1440,7 @@ class AIControl
                 });
                 if(edge==null)continue;
                 const nd=current.d+edge;
-                if((maxDist>0&&nd>maxDist)||nd>=dist[nk])continue;
+                if(nd>limit||nd>=dist[nk])continue;
                 dist[nk]=nd;sourceIndex[nk]=sourceIndex[k];if(parents)parents[nk]=k;heap.push({k:nk,x:nx,y:ny,d:nd});
             }
         }

@@ -721,13 +721,16 @@ const AITest = {
 			occupantCost:(occupant,x,y)=>terminal(x,y)?0:Math.max(1,unit.config?.features?.move||1),
 			riskPenalty
 		};
-		const trapped=AICellPolicy.assess(unit,unit.mapX,unit.mapY).movePenalty>0;
+		// A one-turn query reports real movement only; long-route risk is a
+		// separate preference and never a MOVE debit.
+		const budget=Math.max(0,unit.features.move);
+		const query=limitMove?{tacticalMove:true,maxDist:budget}:options;
 		const astar=AIPathfinder.findPath(unit,from,goal,{
-			...options,debug,...(limitMove?{maxSteps:trapped?Math.min(1,unit.features.move):Math.max(0,unit.features.move),
-				...(trapped?{}:{maxCost:Math.max(0,unit.features.move)})}:{})
+			...query,debug,...(limitMove?{maxSteps:budget,maxCost:budget,
+				transitionCost:(fx,fy,tx,ty,opts)=>AICellPolicy.tacticalTransitionCost(unit,fx,fy,tx,ty,opts)}:{})
 		});
-		const forward=ai.getMultiSourceDistanceMap(unit,[from],options).distances;
-		const reverse=ai.getMultiSourceDistanceMap(unit,[goal],{...options,reverse:true}).distances;
+		const forward=ai.getMultiSourceDistanceMap(unit,[from],query).distances;
+		const reverse=ai.getMultiSourceDistanceMap(unit,[goal],{...query,reverse:true}).distances;
 		return{astar,debug,forward,reverse,from,goal,riskFactor,limitMove};
 	},
 
@@ -750,7 +753,7 @@ const AITest = {
 		this.pathSummary='A*: '+(r.astar?('cost='+r.astar.cost.toFixed(2)+' steps='+route.length):'NO ROUTE')+
 			' | Dijkstra-to-goal='+ (reverseCost>=0?reverseCost.toFixed(2):'unreachable')+
 			' | expansions='+r.debug.expansions+
-			' | risk='+this.pathRisk+(this.pathLimitMove?' | one-turn budget='+unit.features.move:'');
+			(this.pathLimitMove?' | physical one-turn budget='+unit.features.move:' | risk='+this.pathRisk);
 		const info=this.menu?.querySelector?.('#aiTestPathInfo');if(info)info.textContent=this.pathSummary;
 		console.log('AI PATH DIAGNOSTICS',this.pathSummary,'route',r.astar?.cells||null);
 		const radius=this.pathViewRadius;

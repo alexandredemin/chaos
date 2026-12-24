@@ -43,8 +43,12 @@ class AIMoveToNavigator
 
 	physicalDistance(unit,from,to)
 	{
-		const route=this.findPath(unit,from,to,0);
-		return route?route.cells.length:Infinity;
+		// Geometric multi-turn distance, not weighted route length or ETA.
+		const route=AIPathfinder.findPath(unit,from,to,{
+			canEnter:(x,y)=>(x===to[0]&&y===to[1])||this.ai.canMacroMoveThroughCell(unit,x,y),
+			occupantAt:(x,y)=>getUnitAtMap(x,y),occupantCost:()=>0,onEntity:()=>true
+		});
+		return route?route.cost:Infinity;
 	}
 
 	riskWeight(profile)

@@ -36,7 +36,7 @@ class AIThreatSystem
 	revision = 1;
 	dynamicRevision = 1;
 	dynamicSignature = null;
-	movementTrapSignature = null;
+	mobilitySignature = null;
 
 	constructor(ai)
 	{
@@ -47,7 +47,7 @@ class AIThreatSystem
 	startTurn()
 	{
 		this.dynamicSignature = null;
-		this.movementTrapSignature = null;
+		this.mobilitySignature = null;
 		this.invalidateAll();
 	}
 
@@ -56,11 +56,12 @@ class AIThreatSystem
 		const unitSig = units.filter(u => u != null && !u.died).map(u => (u.id??u.config?.name)+':' + u.mapX + ':' + u.mapY).join('|');
 		const entSig = entities.filter(e => e != null && e.features && e.features.blocksLOS !== false).map(e => (e.id??e.config?.name)+':' + e.mapX + ':' + e.mapY + ':' + (e.features.blocksLOS===false?0:1)).join('|');
 		const sig = unitSig + '#' + entSig;
-		// Web/Glue change mobility, even if they do not block line of sight.
-		const traps=AICellPolicy.movementTrapSignature();
-		if(this.movementTrapSignature!==traps)
+		// Mobility includes JUMP (LOS), entry restrictions, traps and walls.
+		// Unit bodies are intentionally ignored by the conservative envelope.
+		const mobility=AICellPolicy.terrainSignature()+'#'+entSig;
+		if(this.mobilitySignature!==mobility)
 		{
-			this.movementTrapSignature=traps;this.dynamicSignature=sig;this.invalidateAll();return;
+			this.mobilitySignature=mobility;this.dynamicSignature=sig;this.invalidateAll();return;
 		}
 		if(this.dynamicSignature === sig) return;
 		this.dynamicSignature = sig;
@@ -101,7 +102,7 @@ class AIThreatSystem
 	getBroadRadius(enemy)
 	{
 		const base = enemy.config && enemy.config.features ? enemy.config.features : enemy.features || {};
-		const move = Math.max(0,base.move || 0);
+		const move = AICellPolicy.nextTurnMove(enemy);
 		const ap = Math.max(0,base.abilityPoints || 0);
 		const jump = ap > 0 ? this.getAbility(enemy,'jump') : null;
 		const fire = ap > 0 ? this.getAbility(enemy,'fire') : null;
@@ -192,7 +193,9 @@ class AIThreatSystem
 
 	getEnemySignature(enemy)
 	{
-		return [this.revision,enemy.mapX,enemy.mapY,enemy.died?1:0].join('|');
+		const f=enemy.features||{},immunities=Object.keys(f).filter(k=>k.endsWith('Immunity')&&f[k]===true).sort().join(',');
+		const keys=(f.items||[]).filter(i=>i.configName==='key').map(i=>i.params?.keyId||'common').sort().join(',');
+		return [this.revision,enemy.mapX,enemy.mapY,enemy.died?1:0,AICellPolicy.nextTurnMove(enemy),immunities,keys].join('|');
 	}
 
 	buildEnemyCache(enemy,signature)
@@ -317,8 +320,9 @@ class AIThreatSystem
 		// A trapped enemy can spend the turn attempting to escape, but cannot
 		// move, melee or jump from that cell. Ranged abilities remain available.
 		const trapped=!!policyAt(enemy.mapX,enemy.mapY).movementTrap;
-		const start = {x:enemy.mapX,y:enemy.mapY,move:trapped?0:Math.max(0,base.move||0),ap:Math.max(0,base.abilityPoints||0),trapped};
+		const start = {x:enemy.mapX,y:enemy.mapY,move:trapped?0:AICellPolicy.nextTurnMove(enemy),ap:Math.max(0,base.abilityPoints||0),trapped};
 		const jump = this.getAbility(enemy,'jump'), states = new Map(), queue = [start];
+		const edgeOptions={policyAt,onUnit:()=>true}; // Threat is potential, not a traffic schedule.
 		this.acceptState(states,start);
 
 		for(let qi=0;qi<queue.length;qi++)
@@ -329,7 +333,7 @@ class AIThreatSystem
 				for(let y=state.y-1;y<=state.y+1;y++) for(let x=state.x-1;x<=state.x+1;x++)
 				{
 					if(x<0||y<0||x>=map.width||y>=map.height||(x===state.x&&y===state.y)) continue;
-					const policy=policyAt(x,y),cost=this.getStepCost(enemy,x,y,policy);
+					const policy=policyAt(x,y),cost=AICellPolicy.tacticalTransitionCost(enemy,state.x,state.y,x,y,edgeOptions);
 					if(cost == null || cost > state.move) continue;
 					const trapped=!!policy.movementTrap,next={x,y,move:trapped?0:state.move-cost,ap:state.ap,trapped};
 					if(this.acceptState(states,next)) queue.push(next);
@@ -339,20 +343,14 @@ class AIThreatSystem
 			{
 				for(const cell of this.getJumpLandingCells(enemy,state,jump.config.range || 0,true))
 				{
-					const trapped=!!policyAt(...cell).movementTrap,next={x:cell[0],y:cell[1],move:trapped?0:state.move,ap:state.ap-1,trapped};
+					const landing=policyAt(...cell);if(landing.blocked)continue;
+					const trapped=!!landing.movementTrap,next={x:cell[0],y:cell[1],move:trapped?0:state.move,ap:state.ap-1,trapped};
 					if(this.acceptState(states,next)) queue.push(next);
 				}
 			}
 		}
 
 		const out=[];for(const arr of states.values())for(const s of arr)out.push(s);return out;
-	}
-
-	getStepCost(enemy,x,y,policy=AICellPolicy.assess(enemy,x,y))
-	{
-		if(policy.blocked)return null;
-		if(policy.movementTrap)return 1; // Entry itself is one step, then MOVE becomes zero.
-		return 1+Math.floor(policy.movePenalty+.5)*Math.max(1,enemy.config.features.move||1);
 	}
 
 	acceptState(mapByCell,state)
