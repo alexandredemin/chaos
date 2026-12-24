@@ -52,7 +52,6 @@ var GameScene = new Phaser.Class({
             this.initNewGame();
         }
 
-        fireballAnimation = new FireballAnimation(this,200,200);
         gasAnimation = new GasAnimation(this,200,200);
 
         spellTypes['summon'] = new SummonSpell();
@@ -526,7 +525,7 @@ function resetMatchState()
 	activeInteractionScenario=userInteractionScenario.movement;
 	map=groundLayer=wallsLayer=wallsTopLayer=objectLayer=null;
 	cam=rangeRenderer=placeSelector=book=uiScene=null;
-	buttonEndTurn=buttonAIStep=fireballAnimation=gasAnimation=null;
+	buttonEndTurn=buttonAIStep=gasAnimation=null;
 	PlaceSelector.scene=null;PlaceSelector.places=[];PlaceSelector.icons=[];
 	for(const key of Object.keys(spellTypes))spellTypes[key]=null;
 	for(const key of Object.keys(atackFeatures))atackFeatures[key]=null;

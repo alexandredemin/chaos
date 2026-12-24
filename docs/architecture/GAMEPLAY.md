@@ -35,4 +35,12 @@
 
 `HiddenSystem` реализован; `SearchAbility` раскрывает скрытые сущности по searchPower/difficulty и допустимым клеткам. Скрытый дверной проём визуально и по коллизии соответствует стене до reveal. `DoorEntity.syncHiddenTilePatch/onHiddenRevealed` и `MapVisualSystem.applyPatch` обновляют wall/top/overlay, не только sprite.visible. Gameplay hidden и Fog of War/invisible — разные вещи. Debug overlay скрытых дверей не должен предоставлять AI скрытое знание. Ранее пользователь подтвердил, что скрытые двери работают.
 
+## P1 — Animation Lifecycle Correctness
+
+`AnimationLifecycle` (в `animation.js`) — runtime-владелец временных эффектов. Одна последовательность потерь создаёт только текущий эффект Hit → Damage → Disappearance; предыдущий уничтожается прежде, чем начинается следующий. `LossesAnimationManager` применяет lethal outcome ровно один раз после завершения визуального ряда (или обычного timeout), затем вызывает прежний gameplay callback. Прерывание/остановка сцены не продолжает действие.
+
+Portal, Throw, Fireball, Jump, Lightning уничтожают sprite/image/graphics, связанные tweens, particle manager и emitter; несохранённый RenderTexture попадания тоже уничтожается. GAS сохраняет одну прежнюю сценовую точку привязки и уничтожает каждую временную систему частиц. Неиспользуемый scene-global Fireball удалён. Нет pool и static current animation. Общие определения explosion/portal регистрируются один раз. Camera follow снимается только если камера всё ещё привязана к эффекту.
+
+Normal completion отложен на microtask, чтобы Phaser 3.55.2 закончил текущую итерацию обновления; освобождение ресурсов предшествует gameplay callback. Scene shutdown/destroy и cancellation AsyncGuard отменяют активные эффекты без новых действий; timeout при Tournament остаётся ошибкой серии, в обычной игре восстанавливает callback. Это runtime, не DeveloperTools; fast path без графики, RNG и правила не изменены.
+
 См. [решения](../decisions/GAMEPLAY.md) и [инварианты](../development/INVARIANTS.md).

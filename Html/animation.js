@@ -1,552 +1,457 @@
 //---------------------------- Animation classes ----------------------------
+
+// Scene-owned lifetime: release visual resources before continuing gameplay.
+// Phaser callbacks may be inside tween, sprite or particle update iterations;
+// defer normal completion to a microtask so those iterations can finish safely.
+class AnimationLifecycle
+{
+	static scenes = new WeakMap();
+
+	constructor(scene,dispose,callback,options=null)
+	{
+		this.dispose=dispose;
+		this.callback=callback;
+		this.closed=false;
+		this.queued=false;
+		let lifetimes=AnimationLifecycle.scenes.get(scene);
+		if(!lifetimes)
+		{
+			lifetimes=new Set();
+			AnimationLifecycle.scenes.set(scene,lifetimes);
+			const cancelAll=()=>{
+				scene.events.off('shutdown',cancelAll);
+				scene.events.off('destroy',cancelAll);
+				AnimationLifecycle.scenes.delete(scene);
+				for(const life of [...lifetimes])life.cancel();
+			};
+			scene.events.once('shutdown',cancelAll);
+			scene.events.once('destroy',cancelAll);
+		}
+		this.lifetimes=lifetimes;
+		lifetimes.add(this);
+		this.guard=options&&AsyncGuard.wrap(options.label,()=>this.finish(true),{
+			timeoutMs:options.timeoutMs,
+			data:options.data,
+			onCancel:()=>this.cancel()
+		});
+	}
+
+	// Only the first completion wins; a late engine callback cannot resume a new game.
+	complete()
+	{
+		if(this.closed||this.queued)return;
+		this.queued=true;
+		queueMicrotask(()=>this.resolve());
+	}
+
+	resolve()
+	{
+		if(this.closed)return;
+		if(this.guard)
+		{
+			if(!this.guard())this.cancel();
+		}
+		else this.finish(true);
+	}
+
+	cancel(){this.finish(false);}
+
+	finish(notify)
+	{
+		if(this.closed)return;
+		this.closed=true;
+		this.lifetimes.delete(this);
+		const dispose=this.dispose,callback=this.callback,guard=this.guard;
+		this.lifetimes=this.dispose=this.callback=this.guard=null;
+		if(!notify&&guard)guard.cancel();
+		dispose();
+		if(notify&&callback)callback();
+	}
+
+	static forEffect(effect,callbackObject,options=null,reusable=false)
+	{
+		return effect.lifecycle=new AnimationLifecycle(effect.scene,
+			()=>this.releaseEffect(effect,reusable),()=>callbackObject?.onCallback(),options);
+	}
+
+	static follow(effect)
+	{
+		effect.animationCamera=cam;
+		cam.startFollow(effect);
+	}
+
+	static releaseEffect(effect,reusable)
+	{
+		effect.lifecycle=null;
+		// Do not stop a camera already following a different object.
+		if(effect.animationCamera?._follow===effect)effect.animationCamera.stopFollow();
+		effect.animationCamera=null;
+		if(effect.tween)
+		{
+			effect.tween.remove();
+			effect.tween=null;
+		}
+		// Phaser 3.55 ParticleEmitterManager owns its emitters. Detach first,
+		// without leaving a death callback or follow reference in the old emitter.
+		if(effect.emitter)
+		{
+			effect.emitter.onParticleDeath();
+			effect.emitter.stop();
+			effect.emitter.stopFollow();
+			effect.emitter.remove();
+			effect.emitter=null;
+		}
+		if(effect.particles)
+		{
+			if(effect.particles.scene)effect.particles.destroy();
+			effect.particles=null;
+		}
+		if(!effect.scene)return; // The scene may already have destroyed its children.
+		effect.anims?.stop();
+		if(reusable)effect.setActive(false).setVisible(false);
+		else effect.destroy();
+	}
+
+	static timeout(label,duration=0)
+	{
+		// Preserve long projectile durations; fallback is only for missing callbacks.
+		return {label,timeoutMs:Math.max(5000,Math.ceil(duration)+4000)};
+	}
+}
+
+// A loss sequence owns just the current visual (hit -> damage -> disappearance).
+// Only this manager owns the lethal outcome and the existing 5s sequence guard.
 class LossesAnimationManager
 {
 	animationQueue = [];
-	hitAnimation = null;
-	damageAnimation = null;
-	disappearanceAnimation = null;
-	callbackObject = null;
-	callbackMethod = null;
-	callbackArgs = null;
-	unit = null;
-	safeComplete = null;
+	current = null;
+	lifecycle = null;
 
-	constructor(scene, x, y)
+	constructor(scene,x,y)
 	{
-		this.hitAnimation = new HitAnimation(scene, x, y);
-		this.damageAnimation = new DamageAnimation(scene, x, y);
-		this.disappearanceAnimation = new DisappearanceAnimation(scene, x, y);
+		this.scene=scene;
 	}
 
 	onCallback()
 	{
+		this.current=null;
 		this.animateLosses();
-	}
-
-	invokeCallback()
-	{
-		if(this.callbackObject == null) return;
-
-		if(typeof this.callbackObject === "function")
-			this.callbackObject.apply(null,this.callbackArgs || []);
-		else if(this.callbackMethod != null && this.callbackObject[this.callbackMethod] != null && typeof this.callbackObject[this.callbackMethod] === "function")
-			this.callbackObject[this.callbackMethod].apply(this.callbackObject,this.callbackArgs || []);
-		else if(typeof this.callbackObject.onCallback === "function")
-			this.callbackObject.onCallback();
 	}
 
 	abortAnimations()
 	{
-		const animations = [this.hitAnimation,this.damageAnimation,this.disappearanceAnimation];
-
-		for(const anim of animations)
-		{
-			if(anim == null) continue;
-			if(anim.tween != null) anim.tween.stop();
-			if(anim.anims != null) anim.anims.stop();
-			if(typeof anim.setActive === 'function') anim.setActive(false);
-			if(typeof anim.setVisible === 'function') anim.setVisible(false);
-		}
+		this.current?.lifecycle?.cancel();
+		this.current=null;
+		this.animationQueue.length=0;
+		this.unit=null;
+		this.scene=null;
+		this.lifecycle=null;
 	}
 
 	animateLosses()
 	{
-		if(this.animationQueue.length > 0)
+		if(!this.lifecycle||this.lifecycle.closed)return;
+		if(this.animationQueue.length)
 		{
-			let anim = this.animationQueue.pop();
-			anim.playAt(this.unit.x,this.unit.y,this.unit,this);
+			const Effect=this.animationQueue.pop(),unit=this.unit;
+			const anim=this.current=new Effect(this.scene,unit.x,unit.y);
+			anim.playAt(unit.x,unit.y,unit,this);
 			return;
 		}
-
-		if(this.safeComplete != null) this.safeComplete();
-		else this.invokeCallback();
+		this.lifecycle.resolve();
 	}
 
 	playAt(x,y,unit,callbackObject,callbackMethod,config,callbackArgs=null)
 	{
-		this.callbackObject = callbackObject;
-		this.callbackMethod = callbackMethod;
-		this.callbackArgs = callbackArgs;
-		this.unit = unit;
-
-		this.safeComplete = AsyncGuard.wrap(
-			'losses_animation',
-			this.invokeCallback.bind(this),
-			{
-				timeoutMs: 5000,
-				data: {
-					unitId: unit ? unit.id : null,
-					unitName: unit && unit.config ? unit.config.name : null,
-					killed: config ? config.killed === true : false,
-					damaged: config ? config.damaged === true : false,
-					hit: config ? config.hit === true : false
-				},
-				onTimeout: () =>
-				{
-					this.animationQueue = [];
-					this.abortAnimations();
-
-					if(config && config.killed && unit != null && unit.died !== true && typeof unit.die === 'function')
-						unit.die();
-				}
-			}
-		);
-
-		if(config.killed) this.animationQueue.push(this.disappearanceAnimation);
-		if(config.damaged) this.animationQueue.push(this.damageAnimation);
-		if(config.hit) this.animationQueue.push(this.hitAnimation);
-
+		this.unit=unit;
+		this.lifecycle=new AnimationLifecycle(this.scene,()=>this.abortAnimations(),()=>{
+			// Normal completion and timeout use the same lethal outcome.
+			// Cancellation/scene shutdown must never apply a new gameplay action.
+			if(config.killed&&unit&&!unit.died)unit.die();
+			if(typeof callbackObject==='function')callbackObject.apply(null,callbackArgs||[]);
+			else if(callbackMethod!=null&&typeof callbackObject?.[callbackMethod]==='function')
+				callbackObject[callbackMethod].apply(callbackObject,callbackArgs||[]);
+			else callbackObject?.onCallback?.();
+		},{label:'losses_animation',timeoutMs:5000,data:{
+			unitId:unit?.id,unitName:unit?.config?.name,killed:!!config.killed,damaged:!!config.damaged,hit:!!config.hit
+		}});
+		if(config.killed)this.animationQueue.push(DisappearanceAnimation);
+		if(config.damaged)this.animationQueue.push(DamageAnimation);
+		if(config.hit)this.animationQueue.push(HitAnimation);
 		this.animateLosses();
 	}
 }
 
 class HitAnimation extends Phaser.GameObjects.RenderTexture
 {
-    tween = null;
-    static Object;
+	tween = null;
+	lifecycle = null;
 
-    callbackObject = null;
-    unit = null;
+	constructor(scene,x,y)
+	{
+		super(scene,x,y,128,128);
+		this.setDepth(10000);
+		const circle=scene.add.circle(x,y,64,0xFFFFFF);
+		const circle2=scene.add.circle(x,y,48,0x000000);
+		circle.setVisible(false);
+		circle2.setVisible(false);
+		this.setOrigin(0.5,0.5);
+		this.clear();
+		this.draw(circle,0.5*circle.width,0.5*circle.height);
+		this.erase(circle2,0.5*circle.width,0.5*circle.height);
+		this.setScale(0);
+		circle.destroy();
+		circle2.destroy();
+		this.setActive(false).setVisible(false);
+		scene.add.existing(this);
+	}
 
-    constructor(scene, x, y)
-    {
-        super(scene, x, y, 128, 128);
-        this.setDepth(10000);
-        let circle = scene.add.circle(x, y, 64, 0xFFFFFF);
-        let circle2 = scene.add.circle(x, y, 48, 0x000000);
-        circle.setVisible(false);
-        circle2.setVisible(false);
-        this.setOrigin(0.5, 0.5);
-        this.clear();
-        this.draw(circle,0.5*circle.width,0.5*circle.height);
-        this.erase(circle2,0.5*circle.width,0.5*circle.height);
-        this.setScale(0);
-        circle.destroy();
-        circle2.destroy();
-        this.setActive(false).setVisible(false);
-        scene.add.existing(this);
-        this.tween = scene.tweens.add({
-            targets: this,
-            alpha: { start: 0, to: 1 },
-            scale: {start: 0, to: 0.125},
-            ease: 'Linear',
-            duration: 250,
-            yoyo: false,
-            repeat: 1,
-            paused: true,
-            onComplete: this.onComplete,
-        });
-        HitAnimation.Object = this;
-    }
-
-    onComplete()
-    {
-        HitAnimation.Object.tween.remove();
-        HitAnimation.Object.setActive(false).setVisible(false);
-        if(HitAnimation.Object.callbackObject != null)
-        {
-            HitAnimation.Object.callbackObject.onCallback();
-        }
-    }
-
-    playAt(x,y,unit,callbackObject)
-    {
-        this.callbackObject = callbackObject;
-        this.unit = unit;
-        this.setActive(true).setVisible(true);
-        this.setPosition(x, y);
-        this.tween.play();
-    }
-
+	playAt(x,y,unit,callbackObject)
+	{
+		const life=AnimationLifecycle.forEffect(this,callbackObject);
+		this.setActive(true).setVisible(true).setPosition(x,y);
+		this.tween=this.scene.tweens.add({
+			targets:this,
+			alpha:{start:0,to:1},
+			scale:{start:0,to:0.125},
+			ease:'Linear',
+			duration:250,
+			yoyo:false,
+			repeat:1,
+			paused:true,
+			onComplete:()=>life.complete()
+		});
+		this.tween.play();
+	}
 }
 
 class DamageAnimation extends Phaser.GameObjects.Image
 {
-    tween = null;
-    static Object;
+	tween = null;
+	lifecycle = null;
 
-    callbackObject = null;
-    unit = null;
+	constructor(scene,x,y)
+	{
+		super(scene,x,y,'flash');
+		this.setDepth(10000);
+		this.scale=0.125;
+		this.setActive(false).setVisible(false);
+		scene.add.existing(this);
+	}
 
-    constructor(scene, x, y)
-    {
-        super(scene, x, y, 'flash');
-        this.setDepth(10000);
-        this.scale = 0.125;
-        this.setActive(false).setVisible(false);
-        scene.add.existing(this);
-        this.tween = scene.tweens.add({
-            targets: this,
-            alpha: { start: 0, to: 1 },
-            scale: {start: 0.075, to: 0.150},
-            ease: 'Linear',
-            duration: 250,
-            yoyo: false,
-            repeat: 1,
-            paused: true,
-            onComplete: this.onComplete,
-        });
-        DamageAnimation.Object = this;
-    }
-
-    onComplete()
-    {
-        DamageAnimation.Object.tween.remove();
-        DamageAnimation.Object.setActive(false).setVisible(false);
-        if(DamageAnimation.Object.callbackObject != null)
-        {
-            DamageAnimation.Object.callbackObject.onCallback();
-        }
-    }
-
-    playAt(x,y,unit,callbackObject)
-    {
-        this.callbackObject = callbackObject;
-        this.unit = unit;
-        this.setActive(true).setVisible(true);
-        this.setPosition(x, y);
-        this.tween.play();
-    }
-
+	playAt(x,y,unit,callbackObject)
+	{
+		const life=AnimationLifecycle.forEffect(this,callbackObject);
+		this.setActive(true).setVisible(true).setPosition(x,y);
+		this.tween=this.scene.tweens.add({
+			targets:this,
+			alpha:{start:0,to:1},
+			scale:{start:0.075,to:0.150},
+			ease:'Linear',
+			duration:250,
+			yoyo:false,
+			repeat:1,
+			paused:true,
+			onComplete:()=>life.complete()
+		});
+		this.tween.play();
+	}
 }
 
 class DisappearanceAnimation extends Phaser.GameObjects.Sprite
 {
-    static Object;
+	lifecycle = null;
 
-    callbackObject = null;
-    unit = null;
+	constructor(scene,x,y)
+	{
+		super(scene,x,y,'explosion');
+		this.setDepth(10000);
+		this.scale=0.150;
+		this.setActive(false).setVisible(false);
+		scene.add.existing(this);
+		if(!scene.anims.exists('explosion'))scene.anims.create({
+			key:'explosion',
+			frames:scene.anims.generateFrameNumbers('explosion',{start:0,end:5}),
+			frameRate:14,
+			repeat:0
+		});
+	}
 
-    constructor(scene, x, y)
-    {
-        super(scene, x, y, 'explosion');
-        this.setDepth(10000);
-        this.scale = 0.150;
-        this.setActive(false).setVisible(false);
-        scene.add.existing(this);
-        this.scene.anims.create({
-            key: 'explosion',
-            frames: this.scene.anims.generateFrameNumbers('explosion', { start: 0, end: 5 }),
-            frameRate: 14,
-            repeat: 0
-        });
-        this.on('animationcomplete', this.onComplete);
-        DisappearanceAnimation.Object = this;
-    }
-
-    onComplete()
-    {
-        DisappearanceAnimation.Object.setActive(false).setVisible(false);
-        if(DisappearanceAnimation.Object.unit!=null)
-        {
-            DisappearanceAnimation.Object.unit.die();
-            DisappearanceAnimation.Object.unit=null;
-        }
-        if(DisappearanceAnimation.Object.callbackObject != null)
-        {
-            DisappearanceAnimation.Object.callbackObject.onCallback();
-        }
-    }
-
-    playAt(x,y,unit,callbackObject)
-    {
-        this.callbackObject = callbackObject;
-        this.unit = unit;
-        if(this.unit!=null)this.unit.visible = false;
-        this.setActive(true).setVisible(true);
-        this.setPosition(x, y);
-        this.anims.hideOnComplete=true;
-        this.anims.play('explosion', true);
-    }
-
+	playAt(x,y,unit,callbackObject)
+	{
+		const life=AnimationLifecycle.forEffect(this,callbackObject);
+		if(unit)unit.visible=false;
+		this.setActive(true).setVisible(true).setPosition(x,y);
+		this.once('animationcomplete',()=>life.complete());
+		this.anims.hideOnComplete=true;
+		this.anims.play('explosion',true);
+	}
 }
 
 class PortalAnimation extends Phaser.GameObjects.Sprite
 {
-    callbackObject = null;
+	lifecycle = null;
 
-    constructor(scene, x, y)
-    {
-        super(scene, x, y, 'portal');
-        this.setDepth(10000);
-        this.scale = 0.150;
-        this.setActive(false).setVisible(false);
-        scene.add.existing(this);
-        this.scene.anims.create({
-            key: 'portal',
-            frames: this.scene.anims.generateFrameNumbers('portal'), //, { start: 0, end: 5 }),
-            frameRate: 14,
-            repeat: 0
-        });
-        this.on('animationcomplete', this.onComplete.bind(this,this) );
-    }
+	constructor(scene,x,y)
+	{
+		super(scene,x,y,'portal');
+		this.setDepth(10000);
+		this.scale=0.150;
+		this.setActive(false).setVisible(false);
+		scene.add.existing(this);
+		if(!scene.anims.exists('portal'))scene.anims.create({
+			key:'portal',
+			frames:scene.anims.generateFrameNumbers('portal'),
+			frameRate:14,
+			repeat:0
+		});
+	}
 
-    onComplete(obj)
-    {
-        obj.setActive(false).setVisible(false);
-        if(obj.callbackObject != null)
-        {
-            obj.callbackObject.onCallback();
-        }
-
-    }
-
-    playAt(x,y,callbackObject)
-    {
-        this.callbackObject = callbackObject;
-        this.setActive(true).setVisible(true);
-        this.setPosition(x, y);
-        this.anims.hideOnComplete=true;
-        this.anims.play('portal', true);
-    }
-
+	playAt(x,y,callbackObject)
+	{
+		const life=AnimationLifecycle.forEffect(this,callbackObject,AnimationLifecycle.timeout('portal_animation'));
+		this.setActive(true).setVisible(true).setPosition(x,y);
+		this.once('animationcomplete',()=>life.complete());
+		this.anims.hideOnComplete=true;
+		this.anims.play('portal',true);
+	}
 }
 
-class ThrowSpellAnimation extends Phaser.GameObjects.Image
+// Shared projectile lifetime, with the original trajectory and particle configs.
+class ProjectileAnimation extends Phaser.GameObjects.Image
 {
-    tween = null;
-    particles = null;
-    emitter = null;
-    callbackObject = null;
+	tween = null;
+	particles = null;
+	emitter = null;
+	lifecycle = null;
+	animationCamera = null;
 
-    constructor(scene, x, y)
-    {
-        super(scene, x, y, 'portal');
-        this.setDepth(10000);
-        this.scale = 0.15;
-        this.setActive(false).setVisible(false);
-        scene.add.existing(this);
-    }
+	constructor(scene,x,y,texture,scale)
+	{
+		super(scene,x,y,texture);
+		this.setDepth(10000);
+		this.scale=scale;
+		this.setActive(false).setVisible(false);
+		scene.add.existing(this);
+	}
 
-    onComplete(obj)
-    {
-        cam.stopFollow();
-        obj.setActive(false).setVisible(false);
-        if(obj.callbackObject != null)
-        {
-            obj.callbackObject.onCallback();
-        }
-        obj.emitter.stop();
-        obj.particles.destroy();
-        obj.emitter.remove();
-    }
-
-    playAt(x, y, targetX, targetY, callbackObject)
-    {
-        this.callbackObject = callbackObject;
-        this.setPosition(x, y);
-        let dur = 4.0*Phaser.Math.Distance.Between(x, y, targetX, targetY);
-        if(dur<250)dur=250;
-        this.tween = this.scene.tweens.add({
-            targets: this,
-            x: targetX,
-            y: targetY,
-            ease: 'Linear',
-            duration: dur,
-            yoyo: false,
-            paused: true,
-            onComplete: this.onComplete.bind(this,this),
-        });
-        this.setActive(true).setVisible(true);
-        this.tween.play();
-        if(this.particles == null)
-        {
-            this.particles = this.scene.add.particles('portal');
-            this.particles.setDepth(10000);
-        }
-        if(this.emitter == null)
-        {
-            this.emitter = this.particles.createEmitter({
-                scale: { start: 0.1, end: 0 },
-                lifespan: 200, // 500,
-                speedX: { min: -20, max: 20 },
-                speedY: { min: -20, max: 20 },
-                blendMode: 'ADD',
-                quantity: 10, //5,
-                trackVisible: true,
-                //emitZone: { type: 'edge', source: path, quantity: 50, yoyo: false }
-            });
-        }
-        this.emitter.start();
-        this.emitter.startFollow(this);
-        cam.startFollow(this);
-    }
-
+	fly(x,y,targetX,targetY,callbackObject,texture,emitterConfig,label,tweenProps={})
+	{
+		this.setPosition(x,y);
+		const duration=Math.max(250,4*Phaser.Math.Distance.Between(x,y,targetX,targetY));
+		const life=AnimationLifecycle.forEffect(this,callbackObject,AnimationLifecycle.timeout(label,duration));
+		this.tween=this.scene.tweens.add({
+			targets:this,
+			x:targetX,
+			y:targetY,
+			...tweenProps,
+			ease:'Linear',
+			duration,
+			yoyo:false,
+			paused:true,
+			onComplete:()=>life.complete()
+		});
+		this.setActive(true).setVisible(true);
+		this.particles=this.scene.add.particles(texture);
+		this.particles.setDepth(10000);
+		this.emitter=this.particles.createEmitter(emitterConfig);
+		this.emitter.start();
+		this.emitter.startFollow(this);
+		AnimationLifecycle.follow(this);
+		this.tween.play();
+	}
 }
 
-class FireballAnimation extends Phaser.GameObjects.Image
+class ThrowSpellAnimation extends ProjectileAnimation
 {
-    tween = null;
-    particles = null;
-    emitter = null;
-    callbackObject = null;
+	constructor(scene,x,y){super(scene,x,y,'portal',0.15);}
 
-    constructor(scene, x, y)
-    {
-        super(scene, x, y, 'fireball');
-        this.setDepth(10000);
-        this.scale = 0.1;
-        this.rotation = 0;
-        this.setActive(false).setVisible(false);
-        scene.add.existing(this);
-    }
-
-    onComplete(obj)
-    {
-        cam.stopFollow();
-        obj.setActive(false).setVisible(false);
-        if(obj.emitter!=null)
-        {
-            obj.emitter.stop();
-            obj.emitter.remove();
-        }
-        if(obj.particles!=null)obj.particles.destroy();
-        obj.particles = null;
-        obj.emitter = null;
-        if(obj.callbackObject != null)
-        {
-            obj.callbackObject.onCallback();
-        }
-    }
-
-    playAt(attackUnit, defendUnit, callbackObject)
-    {
-        this.callbackObject = callbackObject;
-        this.setPosition(attackUnit.x, attackUnit.y);
-        let dur = 4.0*Phaser.Math.Distance.Between(attackUnit.x, attackUnit.y, defendUnit.x, defendUnit.y);
-        if(dur<250)dur=250;
-        this.tween = this.scene.tweens.add({
-            targets: this,
-            scale: 0.2,
-            x: defendUnit.x,
-            y: defendUnit.y,
-            rotation: 2*3.14,
-            ease: 'Linear',
-            duration: dur,
-            yoyo: false,
-            paused: true,
-            onComplete: this.onComplete.bind(this,this),
-        });
-        this.setActive(true).setVisible(true);
-        this.tween.play();
-
-        //var line = new Phaser.Curves.Line([ attackUnit.x, attackUnit.y, defendUnit.x, defendUnit.y ]);
-        //var path = this.scene.add.path();
-        //path.add(line);
-
-        if(this.particles == null)
-        {
-            this.particles = this.scene.add.particles('fireball');
-            this.particles.setDepth(10000);
-        }
-        if(this.emitter == null)
-        {
-            this.emitter = this.particles.createEmitter({
-                scale: { start: 0.15, end: 0, ease: 'Power3' },
-                lifespan: { min: 500, max: 1000 },
-                speedX: { min: -10, max: 10 },
-                speedY: { min: -10, max: 10 },
-                blendMode: 'ADD',
-                quantity: 5,
-                trackVisible: true,
-                //emitZone: { type: 'edge', source: path, quantity: 50, yoyo: false }
-            });
-        }
-        this.emitter.start();
-        this.emitter.startFollow(this);
-        cam.startFollow(this);
-    }
-
+	playAt(x,y,targetX,targetY,callbackObject)
+	{
+		this.fly(x,y,targetX,targetY,callbackObject,'portal',{
+			scale: { start: 0.1, end: 0 },
+			lifespan: 200, // 500,
+			speedX: { min: -20, max: 20 },
+			speedY: { min: -20, max: 20 },
+			blendMode: 'ADD',
+			quantity: 10, //5,
+			trackVisible: true,
+		},'throw_spell_animation');
+	}
 }
 
+class FireballAnimation extends ProjectileAnimation
+{
+	constructor(scene,x,y){super(scene,x,y,'fireball',0.1);this.rotation=0;}
+
+	playAt(attackUnit,defendUnit,callbackObject)
+	{
+		this.fly(attackUnit.x,attackUnit.y,defendUnit.x,defendUnit.y,callbackObject,'fireball',
+			{
+			scale: { start: 0.15, end: 0, ease: 'Power3' },
+			lifespan: { min: 500, max: 1000 },
+			speedX: { min: -10, max: 10 },
+			speedY: { min: -10, max: 10 },
+			blendMode: 'ADD',
+			quantity: 5,
+			trackVisible: true,
+		},'fireball_animation',{scale:0.2,rotation:2*3.14});
+	}
+}
+
+// One reusable anchor per GameScene; every particle manager/emitter is temporary.
 class GasAnimation extends Phaser.GameObjects.Image
 {
-    particles = null;
-    emitter = null;
-    callbackObject = null;
-    static Object;
+	particles = null;
+	emitter = null;
+	lifecycle = null;
 
-    constructor(scene, x, y)
-    {
-        super(scene, x, y);
-        this.setDepth(10000);
-        this.setActive(false).setVisible(false);
-        scene.add.existing(this);
-        GasAnimation.Object = this;
-    }
+	constructor(scene,x,y)
+	{
+		super(scene,x,y);
+		this.setDepth(10000);
+		this.setActive(false).setVisible(false);
+		scene.add.existing(this);
+	}
 
-    onComplete()
-    {
-        GasAnimation.Object.setActive(false).setVisible(false);
-        GasAnimation.Object.emitter.stop();
-        GasAnimation.Object.particles.destroy();
-        GasAnimation.Object.emitter.remove();
-        GasAnimation.Object.particles = null;
-        GasAnimation.Object.emitter = null;
-        if(GasAnimation.Object.callbackObject != null)
-        {
-            GasAnimation.Object.callbackObject.onCallback();
-        }
-    }
-
-    playAt(unit, callbackObject)
-    {
-        this.callbackObject = callbackObject;
-        this.setPosition(unit.x, unit.y);
-        this.setActive(true).setVisible(true);
-        if(this.particles == null)
-        {
-            this.particles = this.scene.add.particles('gas');
-            this.particles.setDepth(10000);
-        }
-        if(this.emitter == null)
-        {
-            this.emitter = this.particles.createEmitter({
-                alpha: { start: 0.75, end: 0 },
-                scale: { start: 0.125, end: 1.0 },
-                rotate: { min: -180, max: 180 },
-                speed: 20,
-                lifespan: { min: 2500, max: 3500 },
-                blendMode: 'ADD',
-                frequency: 100,
-                maxParticles: 10
-            });
-        }
-        this.emitter.start();
-        this.emitter.onParticleDeath((particle) => {
-            if(GasAnimation.Object.particles.emitters.first.alive.length === 0)GasAnimation.Object.onComplete()
-        }, this);
-        this.emitter.startFollow(this);
-    }
-
+	playAt(unit,callbackObject)
+	{
+		if(this.lifecycle)throw new Error('Gas animation already playing');
+		const life=AnimationLifecycle.forEffect(this,callbackObject,{label:'gas_animation',timeoutMs:10000},true);
+		this.setPosition(unit.x,unit.y).setActive(true).setVisible(true);
+		this.particles=this.scene.add.particles('gas');
+		this.particles.setDepth(10000);
+		const emitter=this.emitter=this.particles.createEmitter({
+			alpha: { start: 0.75, end: 0 },
+			scale: { start: 0.125, end: 1.0 },
+			rotate: { min: -180, max: 180 },
+			speed: 20,
+			lifespan: { min: 2500, max: 3500 },
+			blendMode: 'ADD',
+			frequency: 100,
+			maxParticles: 10
+		});
+		emitter.start();
+		emitter.onParticleDeath(()=>{
+			if(emitter.alive.length===0)life.complete();
+		},this);
+		emitter.startFollow(this);
+	}
 }
 
-class LightningAnimation //extends Phaser.GameObjects.Image
+class LightningAnimation
 {
-    tween = null;
-    callbackObject = null;
-    scene = null;
-    graphics = null;
-    x1 = 0;
-    y1 = 0;
-    x2 = 0;
-    y2 = 0;
-    prev = 0;
+	tween = null;
+	scene = null;
+	graphics = null;
+	lifecycle = null;
+	x1 = 0;
+	y1 = 0;
+	x2 = 0;
+	y2 = 0;
+	prev = 0;
 
-    constructor(scene)
-    {
-        this.scene = scene;
-    }
-
-    onComplete(obj)
-    {
-        this.graphics.clear();
-        if(this.graphics != null)this.graphics.destroy();
-        if(obj.callbackObject != null)
-        {
-            obj.callbackObject.onCallback();
-        }
-    }
+	constructor(scene){this.scene=scene;}
 
     perpendicular(p1,p2)
     {
@@ -628,112 +533,65 @@ class LightningAnimation //extends Phaser.GameObjects.Image
         this.drawSegments(seg,1,0xffffff,1);
     }
 
-    onUpdate(obj)
-    {
-        let cur = Math.floor(obj.tween.getValue());
-        if(cur!==obj.prev)
-        {
-            cam.flash();
-            obj.draw();
-            obj.prev = cur;
-        }
+	onUpdate()
+	{
+		if(this.lifecycle?.closed||!this.graphics?.scene||!this.tween)return;
+		const cur=Math.floor(this.tween.getValue());
+		if(cur!==this.prev)
+		{
+			cam.flash();
+			this.draw();
+			this.prev=cur;
+		}
+	}
 
-    }
-
-    playAt(x, y, targetX, targetY, callbackObject)
-    {
-        this.callbackObject = callbackObject;
-        this.graphics = this.scene.add.graphics();
-        this.graphics.setDepth(10000);
-        this.prev = 0;
-        this.x1 = x;
-        this.y1 = y;
-        this.x2 = targetX;
-        this.y2 = targetY;
-        this.tween = this.scene.tweens.addCounter({
-            from: 0,
-            to: 100,
-            duration: 1000,
-            paused: true,
-            onUpdate: this.onUpdate.bind(this,this),
-            onComplete: this.onComplete.bind(this,this),
-        });
-        this.tween.play();
-        this.draw();
-    }
-
+	playAt(x,y,targetX,targetY,callbackObject)
+	{
+		const life=this.lifecycle=new AnimationLifecycle(this.scene,()=>{
+			this.tween?.remove();
+			this.tween=null;
+			if(this.graphics?.scene)this.graphics.destroy();
+			this.graphics=this.scene=this.lifecycle=null;
+		},()=>callbackObject?.onCallback(),AnimationLifecycle.timeout('lightning_animation',1000));
+		this.graphics=this.scene.add.graphics();
+		this.graphics.setDepth(10000);
+		this.prev=0;
+		this.x1=x;
+		this.y1=y;
+		this.x2=targetX;
+		this.y2=targetY;
+		this.tween=this.scene.tweens.addCounter({
+			from:0,
+			to:100,
+			duration:1000,
+			paused:true,
+			onUpdate:()=>this.onUpdate(),
+			onComplete:()=>life.complete()
+		});
+		this.tween.play();
+		this.draw();
+	}
 }
 
-class JumpAnimation extends Phaser.GameObjects.Image
+class JumpAnimation extends ProjectileAnimation
 {
-    tween = null;
-    particles = null;
-    emitter = null;
-    callbackObject = null;
+	constructor(scene,unit)
+	{
+		super(scene,unit.x,unit.y,unit.texture,unit.config.scale);
+		this.flipX=unit.flipX;
+	}
 
-    constructor(scene, unit)
-    {
-        super(scene, unit.x, unit.y, unit.texture);
-        this.flipX = unit.flipX;
-        this.setDepth(10000);
-        this.scale = unit.config.scale;
-        this.setActive(false).setVisible(false);
-        scene.add.existing(this);
-    }
-
-    onComplete(obj)
-    {
-        cam.stopFollow();
-        obj.setActive(false).setVisible(false);
-        if(obj.callbackObject != null)
-        {
-            obj.callbackObject.onCallback();
-        }
-        obj.emitter.stop();
-        obj.particles.destroy();
-        obj.emitter.remove();
-    }
-
-    playAt(unit, targetX, targetY, callbackObject)
-    {
-        this.callbackObject = callbackObject;
-        this.setPosition(unit.x, unit.y);
-        this.flipX = unit.flipX;
-        let dur = 4.0*Phaser.Math.Distance.Between(unit.x, unit.y, targetX, targetY);
-        if(dur<250)dur=250;
-        this.tween = this.scene.tweens.add({
-            targets: this,
-            x: targetX,
-            y: targetY,
-            ease: 'Linear',
-            duration: dur,
-            yoyo: false,
-            paused: true,
-            onComplete: this.onComplete.bind(this,this),
-        });
-        this.setActive(true).setVisible(true);
-        this.tween.play();
-        if(this.particles == null)
-        {
-            this.particles = this.scene.add.particles(this.texture);
-            this.particles.setDepth(10000);
-        }
-        let flipX = 1;
-        if(unit.flipX)flipX = -1;
-        if(this.emitter == null)
-        {
-            this.emitter = this.particles.createEmitter({
-                scaleY: { start: unit.scaleY, end: 0 },
-                scaleX: {start: flipX * unit.scaleX, end: 0},
-                lifespan: 200,
-                frequency: 10,
-                quantity: 1,
-                trackVisible: true,
-            });
-        }
-        this.emitter.start();
-        this.emitter.startFollow(this);
-        cam.startFollow(this);
-    }
-
+	playAt(unit,targetX,targetY,callbackObject)
+	{
+		this.flipX=unit.flipX;
+		const flipX=unit.flipX?-1:1;
+		this.fly(unit.x,unit.y,targetX,targetY,callbackObject,this.texture,{
+			scaleY: { start: unit.scaleY, end: 0 },
+			scaleX: {start: flipX * unit.scaleX, end: 0},
+			lifespan: 200,
+			frequency: 10,
+			quantity: 1,
+			trackVisible: true,
+		},'jump_animation');
+	}
 }

@@ -273,6 +273,14 @@ class AsyncGuard
 		const timeoutMs = options.timeoutMs != null ? options.timeoutMs : this.defaultTimeoutMs;
 		const waitId = GameFlowWatchdog.wait(label,options.data || null,timeoutMs);
 
+		// Optional resource cleanup when a wait is abandoned rather than completed.
+		const cancelCleanup = () =>
+		{
+			if(typeof options.onCancel !== 'function') return;
+			try {options.onCancel();}
+			catch(error) {console.error('AsyncGuard cancel handler failed:',label,error);}
+		};
+
 		const finish = (source,args=[]) =>
 		{
 			if(finished) return false;
@@ -289,6 +297,7 @@ class AsyncGuard
 				{
 					const snapshot=GameFlowWatchdog.buildSnapshot('async_guard_timeout');
 					GameFlowWatchdog.done(waitId,{source:'timeout'});
+					cancelCleanup();
 					DeveloperTools.failTournament('async timeout: '+label,snapshot);
 					return true;
 				}
@@ -352,6 +361,7 @@ class AsyncGuard
 
 			this.active.delete(guard);
 			GameFlowWatchdog.done(waitId,{source:'cancel'});
+			cancelCleanup();
 		};
 
 		this.active.add(guard);

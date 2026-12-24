@@ -28,10 +28,13 @@ Tactical Correctness (AI-061, CORE-D010, EXP-023): точные MOVE/JUMP effect
 
 TC2 (AI-042, CORE-D011, EXP-025): declarative movementTrap, optional immunity, safe-first Traffic yield/requests, defensive slot/assembly suitability и revalidation, safe fallback без фиктивного assignment; interrupted MOVE trace до turn boundary. S1.7.4b frozen (только shared cell eligibility/capacity), no score/weights/scheduler changes. 21 Node suites с расширенными targeted fixtures; Phaser/tournament validation открыт.
 
+P1 — Animation Lifecycle Correctness (INF-D010, PERF-001, EXP-026): после замеров пользователя исправлены lifetime одноразовых эффектов, lazy sequential losses, cleanup tweens/particles/render textures, safety on timeout and scene shutdown. Сохранены gameplay callback и AI; 22 Node suites, включая новую Phaser API fixture. Реальные FPS/heap/scene object counts после патча пока не измерены.
+
 ## Далее
 
 - T2.4 базовая выгрузка подтверждена пользователем; дополнительных улучшений Tournament пока не планировать; сравнивать только результаты с одинаковым victoryCondition. AI Benchmark (AI-057, equal decks, fixed summon sequence; позже fixed army/scripted reinforcements) по отдельному согласованию. Сейчас обычные случайные колоды и выбор заклинаний сохранены; paired starts — часть T2. WIZARDLESS/CLEANUP (AI-047) остаётся open для обычной игры и multiplayer; не блокирует дуэльный wizard-victory benchmark.
 - S1.7.4b — frozen strategic baseline. AI-060 (Adaptive Offensive Operations, в том числе SUPPORT) только отдельный эксперимент после Tournament & Benchmark. Не менять score/лимиты сейчас.
+- Повторить замеры P1 на границах раундов 28/52/97 и проверить все типы визуальных эффектов, включая GAS, JUMP, portal, смерть и Restart.
 - Проверить TC1/TC2 в реальных боях и нескольких tournament traces: Web/Glue/traffic, GUARD/HOLD slot, attack→retreat, action_result/forcedProgress; затем Defensive Tactics.
 - Defensive Tactics: AI-050 HOLD/GUARD/INTERCEPT, choke/room-aware defense, WEB value. После этого повторная оценка baseline.
 - Specialized Operations без отдельного перехвата управления войсками (RAID/HARASS/INFECTION/AMBUSH); group coordination, S2, headless позже.

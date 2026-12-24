@@ -71,3 +71,7 @@ Trace 1797280480201: CLEANUP Z4 раунды40–71, assigned30→13, required29
 
 ## AI-061 — Tactical Correctness (реализовано; игровой тест открыт)
 CORE-D010/EXP-023: local MOVE/JUMP/ESCAPE Web/Glue vs global heuristic route cost; enemy one-turn mobility; actual action flag, Forced Progress until first non-JUMP special action, post-action ROOT honest score, opt-in Tactics alternatives/actual result. Проверить реальные баталии с Legacy/Graph, в т.ч. узкий проход с Web, успешное/неуспешное освобождение, Bat attack→retreat→STOP, repeated beneficial attack, MOVE_TO/assembly до действия. AI-042 реализовано отдельным TC2; AI-050, AI-057/060 и group tactics не входят в TC1.
+
+## PERF-001 — P1 Animation Lifecycle Correctness (реализовано; browser validation открыта)
+
+Временные эффекты освобождать после выполнения, без pool. Источник накопления подтверждён в исходном коде и диагностике пользователя (EXP-026). Реализация INF-D010, `animation.js`, `flowwatchdog.js`, `tests/animation_lifecycle.test.js`. Успех в реальном браузере: inactive animations и число scene objects не растут пропорционально накопленным атакам/кастам; после окончания действия нет оставшихся временных tweens/emitters. Heap может колебаться; FPS/GC и background throttling требуют отдельных измерений, если проблемы сохранятся.
