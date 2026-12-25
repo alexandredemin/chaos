@@ -61,6 +61,7 @@ class AITournamentRunner
 		const duel=this.participants(settings).length===2;
 		const paired=this.field(panel,'Paired games (swap AI, same initial state)','checkbox',duel);
 		paired.disabled=!duel;
+		const sameStartingSpells=this.field(panel,'Identical starting spells (all AI players)','checkbox',false);
 		const fast=this.field(panel,'Fast mode (no action animations)','checkbox',true);
 		const trace=this.field(panel,'Detailed trace','checkbox',false);
 		const all=this.field(panel,'Save every game trace to folder','checkbox',false);
@@ -105,12 +106,12 @@ class AITournamentRunner
 		const history=this.field(panel,'Include latest game round history in JSON','checkbox',false);
 		telemetry.onchange=()=>{history.disabled=!telemetry.checked;if(!telemetry.checked)history.checked=false;};
 		const note=document.createElement('div');
-		note.textContent='Victory: last surviving player wizard. Spell decks and summon choices remain random. Paired mode is for two players only. An engine error stops the series so the results can be inspected.';
+		note.textContent='Victory: last surviving player wizard. Identical starting spells shares one randomly generated deck per new game (or pair); summon choices remain independent. Paired mode is for two players only. An engine error stops the series.';
 		note.style.color='#b9c5d0';panel.appendChild(note);
 		const error=document.createElement('div');error.style.color='#ffad9e';panel.appendChild(error);
 		const start=this.button(panel,'Start tournament',()=>{
 			if(picking)return;
-			const opts={games:Number(games.value),maxRounds:Number(rounds.value),paired:paired.checked,fast:fast.checked,trace:trace.checked,traceMode:trace.checked&&all.checked?'all':'latest',traceLimitMiB:Number(limit.value),traceChannels:Object.keys(channels).filter(k=>channels[k].checked),telemetry:telemetry.checked,telemetryHistory:telemetry.checked&&history.checked};
+			const opts={games:Number(games.value),maxRounds:Number(rounds.value),paired:paired.checked,sameStartingSpells:sameStartingSpells.checked,fast:fast.checked,trace:trace.checked,traceMode:trace.checked&&all.checked?'all':'latest',traceLimitMiB:Number(limit.value),traceChannels:Object.keys(channels).filter(k=>channels[k].checked),telemetry:telemetry.checked,telemetryHistory:telemetry.checked&&history.checked};
 			error.textContent=this.validate(opts,settings,directory)||'';
 			if(error.textContent)return;
 			this.closeSetup();
@@ -131,6 +132,7 @@ class AITournamentRunner
 		if(error)throw new Error(error);
 		this.closePanel();
 		this.options=this.copy(options);
+		this.options.sameStartingSpells=options.sameStartingSpells===true;
 		this.options.traceMode=options.trace&&options.traceMode==='all'?'all':'latest';
 		this.options.traceLimitMiB=options.traceLimitMiB??32;
 		this.options.traceChannels=options.traceChannels??[...this.traceChannels];
@@ -228,13 +230,31 @@ class AITournamentRunner
 		return this.active&&this.current&&!this.current.finished&&data.tournamentGeneration===this.generation&&data.tournamentGame===this.current.number;
 	}
 
+	// Developer-only startup adjustment: use an ordinary generated deck, never
+	// change the global config or share a mutable spell inventory between wizards.
+	static equalizeStartingSpells(current)
+	{
+		const roster=players.filter(p=>!p.isIndependent);
+		if(roster.length!==current.players.length||roster.some((p,i)=>p.name!==current.players[i].name))
+			throw new Error('Cannot equalize spells: actual player roster differs from tournament settings');
+		const configs=roster.map(p=>p.wizard?.abilities?.conjure?.config);
+		if(configs.some(c=>!c?.spells||typeof c.spells!=='object'||Array.isArray(c.spells)||!Object.keys(c.spells).length))
+			throw new Error('Cannot equalize spells: missing wizard spell inventory');
+		const deck=this.copy(configs[0].spells);
+		for(const config of configs)config.spells=this.copy(deck);
+	}
+
 	static sceneReady(data)
 	{
 		if(!this.accepts(data))return false;
 		if(!this.active)return true;
 		const c=this.current;
+		if(c.ready)return false; // Never initialize or refill a match twice.
 		try
 		{
+			// A second paired leg restores the already-equalized snapshot unchanged.
+			// Verify it rather than silently repairing an incorrect save/load.
+			if(this.options.sameStartingSpells&&c.leg!==2)this.equalizeStartingSpells(c);
 			const save=this.copy(buildGameSave(true));
 			const actual=save.players.filter(p=>!p.isIndependent);
 			if(actual.length!==c.players.length||actual.some((p,i)=>p.name!==c.players[i].name||p.strategicPlanner!==c.players[i].planner))
@@ -245,6 +265,8 @@ class AITournamentRunner
 				const wizard=save.units.find(u=>u.playerName===p.name&&u.configName==='wizard');
 				return {...p,start:wizard?[wizard.mapX,wizard.mapY]:null,spells:wizard?.abilities?.conjure?.config?.spells??null};
 			});
+			if(this.options.sameStartingSpells&&c.players.some(p=>!p.spells||this.firstDifference(c.players[0].spells,p.spells)))
+				throw new Error('Identical starting spell inventory mismatch');
 			if(c.leg===1)this.initial={save,collision:this.collision()};
 			if(c.leg===2)
 			{
@@ -354,7 +376,7 @@ class AITournamentRunner
 			else {AITraceRecorder.snapshot?.('tournament '+status);AITraceRecorder.stop(reason);}
 		}
 		const result={number:c.number,pairId:c.pairId,leg:c.leg,initialStateId:c.initialStateId,verifiedInitial:c.verifiedInitial,
-			map:this.settings.selectedMap,seed:c.seed,players:c.players,status,reason,victoryCondition:this.victoryCondition,
+			map:this.settings.selectedMap,seed:c.seed,players:c.players,status,reason,victoryCondition:this.victoryCondition,sameStartingSpells:this.options.sameStartingSpells,
 			winner:winner?.name??null,winnerPlanner:winner?(winner.isIndependent?'independent':winner.aiControl.getStrategicPlannerName()):null,
 			rounds:c.ready?ScenarioEvents.roundIndex:0,durationMs:Math.round(performance.now()-c.started),
 			telemetry,...(c.telemetryError?{telemetryError:c.telemetryError}:{}),...(diagnostic?{diagnostic}:{}),...(stack?{stack}:{})};
@@ -375,6 +397,14 @@ class AITournamentRunner
 		return true;
 	}
 
+	// Both archived and manually exported tournament traces identify the setup.
+	static traceMetadata(row)
+	{
+		if(!row)return null;
+		return {number:row.number,pairId:row.pairId,leg:row.leg,players:row.players,seed:row.seed,status:row.status??'running',
+			victoryCondition:row.victoryCondition??this.victoryCondition,sameStartingSpells:this.options.sameStartingSpells};
+	}
+
 	// Keep the game frozen until the current trace is committed to disk.
 	static async saveAndAdvance(row,generation)
 	{
@@ -383,7 +413,7 @@ class AITournamentRunner
 		{
 			if(row.trace?.exportStatus==='pending')
 			{
-				const blob=AITraceRecorder.buildBlob({number:row.number,pairId:row.pairId,leg:row.leg,players:row.players,seed:row.seed,status:row.status,victoryCondition:row.victoryCondition});
+				const blob=AITraceRecorder.buildBlob(this.traceMetadata(row));
 				row.trace.file=await this.archive.saveTrace(row,blob);
 				row.trace.exportStatus='saved';
 				AITraceRecorder.reset();this.lastTraceGame=null;
@@ -500,7 +530,7 @@ class AITournamentRunner
 
 	static csv()
 	{
-		const fields=['number','pairId','leg','initialStateId','verifiedInitial','map','seed','status','reason','victoryCondition','winner','winnerPlanner','rounds','durationMs','players','telemetry','telemetryError','traceFile','traceExportStatus','trace'];
+		const fields=['number','pairId','leg','initialStateId','verifiedInitial','map','seed','status','reason','victoryCondition','sameStartingSpells','winner','winnerPlanner','rounds','durationMs','players','telemetry','telemetryError','traceFile','traceExportStatus','trace'];
 		const quote=v=>'"'+String(v??'').replaceAll('"','""')+'"';
 		return [fields.join(','),...this.rows.map(row=>fields.map(k=>quote(k==='traceFile'?row.trace?.file:k==='traceExportStatus'?row.trace?.exportStatus:['players','telemetry','trace'].includes(k)?JSON.stringify(row[k]):row[k])).join(','))].join('\r\n');
 	}
@@ -567,7 +597,10 @@ class AITournamentRunner
 		this.stopButton=this.button(this.panel,'Stop',()=>this.stop());
 		this.button(this.panel,'Export JSON',()=>this.download('json'));
 		this.button(this.panel,'Export CSV',()=>this.download('csv'));
-		this.traceButton=this.button(this.panel,'Export latest trace',()=>AITraceRecorder.export());
+		this.traceButton=this.button(this.panel,'Export latest trace',()=>{
+			const row=this.rows.find(r=>r.number===this.lastTraceGame)||(this.current?.number===this.lastTraceGame?this.current:null);
+			AITraceRecorder.export(this.traceMetadata(row));
+		});
 		this.returnButton=this.button(this.panel,'Main menu',()=>{
 			if(this.active||this.saving||this.cleanupFailed)return;
 			this.closePanel();game.scene.start('StartScene',{});
@@ -587,6 +620,7 @@ class AITournamentRunner
 			lines.push(this.name(id)+': '+p.wins+' / '+p.losses+' / '+p.draws+(p.winRateDecisive==null?'':' ('+(100*p.winRateDecisive).toFixed(1)+'% decisive)'));
 		lines.push('Draw games: '+s.draw+' | Errors: '+s.error+' | Stopped: '+s.stopped);
 		if(s.independentWins)lines.push('Independent wins: '+s.independentWins);
+		if(this.options.sameStartingSpells)lines.push('Starting spells: identical');
 		if(this.options.paired)lines.push('Verified finished pairs: '+s.pairedCompleted);
 		if(this.active&&c?.ready&&!c.finished)lines.push('Phase: '+(GameRunController.phase==='world'?'world':players[playerInd]?.name||GameRunController.phase));
 		if(c?.telemetryError)lines.push('Telemetry unavailable: '+c.telemetryError);

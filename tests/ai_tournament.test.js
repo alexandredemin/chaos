@@ -72,7 +72,7 @@ const ui={sys:{settings:{status:8}}};
 let data=null;
 context.game={scene:{getScene:k=>k==='GameScene'?scene:ui,stop(k){calls.push('stop '+k);if(k==='GameScene'){scene.events.shutdown?.();scene.sys.settings.status=8;}else ui.sys.settings.status=8;},
 	start(k,d){calls.push('start '+k);data=d;}}};
-function launch(input,seed)
+function launch(input,seed,beforeReady=null)
 {
 	run('resetMatchState()');
 	scene.sys.settings.status=ui.sys.settings.status=5;
@@ -101,6 +101,7 @@ function launch(input,seed)
 	if(input.savedState)scene.loadFromSave(input.savedState);
 	else scene.initNewGame();
 	C.attach(scene);
+	beforeReady?.();
 	return R.sceneReady(input);
 }
 function tickTransition()
@@ -134,6 +135,13 @@ R.openSetup(menuScene);assert.equal(R.setupPanel,null);
 D.setEnabled(true);R.openSetup(menuScene);assert(R.setupPanel);
 R.setupPanel.children.find(el=>el.textContent==='Return').onclick();
 assert.equal(R.setupPanel,null);assert.deepEqual(navigation,['hide','settings']);
+// Checkbox is an opt-in setup field and is passed as a tournament option.
+let setupOptions=null;menuScene.startGame=options=>setupOptions=options;
+R.openSetup(menuScene);
+const deckCheckbox=R.setupPanel.children.find(el=>el.children.includes('Identical starting spells (all AI players)')).children.at(-1);
+assert.equal(deckCheckbox.checked,false);deckCheckbox.checked=true;
+R.setupPanel.children.find(el=>el.textContent==='Start tournament').onclick();
+assert.equal(R.setupPanel,null);assert.equal(setupOptions.sameStartingSpells,true);
 data=R.start(opts);
 assert.equal(context.gameSettings.showEnemyMoves,false);assert.equal(context.gameSettings.rules,'standard');
 assert.equal(W.activePhase.name,'tournament_startup');assert.equal(R.accepts(data),true);
@@ -145,6 +153,7 @@ assert(first.units.some(u=>u.configName==='wizard'));assert.equal(R.initial.save
 assert.deepEqual(plain(R.current.players.map(p=>p.planner)),['graph174b','legacy']);
 assert(R.current.players.every(p=>p.spells&&p.start));
 assert.notDeepEqual(plain(R.current.players[0].spells),plain(R.current.players[1].spells),'ordinary random decks, no equalizer');
+assert.equal(R.options.sameStartingSpells,false);
 assert(!C.canToggle(),'no manual intervention in tournament');
 run('saveGame()');assert.equal(storage.get('savedGame'),'ordinary-save');
 context.players[0].startTurn=()=>calls.push('player turn');
@@ -252,9 +261,75 @@ assert.equal(R.current.telemetry,undefined);assert.equal(R.latestTelemetry,null)
 assert(!S.listeners.has('unit_died'));assert(!S.listeners.has('combat_resolved'));assert(!S.listeners.has('unit_summoned'));
 R.stop();tickTransition();assert.equal(R.rows[0].telemetry,null);assert(!('latestTelemetry' in R.report()));
 
+// Equal decks use a genuine generated spell inventory, before first turn, and
+// leave RNG, global config and the independent spell counters untouched.
+const liveDecks=()=>context.players.filter(p=>!p.isIndependent).map(p=>p.wizard.abilities.conjure.config.spells);
+const wizardDecks=save=>plain(save.units.filter(u=>u.configName==='wizard').map(u=>u.abilities.conjure.config.spells));
+const originalConfig=plain(run("unitConfigs.wizard.abilities.conjure.config.spells"));
+const equalOpts={...opts,games:4,sameStartingSpells:true};
+let preDeck,preRng,initialCounts;
+data=R.start(equalOpts);
+assert(launch(data,12345,()=>{
+	preDeck=plain(liveDecks()[0]);preRng=randomState;
+	assert.notDeepEqual(preDeck,plain(liveDecks()[1]));
+}));
+assert.equal(S.roundIndex,0);assert.equal(randomState,preRng,'equalization uses no RNG draws');
+assert.deepEqual(plain(liveDecks()),[preDeck,preDeck]);
+assert.notEqual(liveDecks()[0],liveDecks()[1]);
+assert.deepEqual(wizardDecks(R.initial.save),[preDeck,preDeck]);
+assert.deepEqual(plain(R.current.players.map(p=>p.spells)),[preDeck,preDeck]);
+initialCounts=plain(R.initial.save);
+const spent=Object.keys(preDeck).find(k=>preDeck[k]>0);assert(spent);
+liveDecks()[0][spent]--;
+assert.equal(R.sceneReady(data),false,'duplicate startup cannot refill spent spells');
+assert.equal(liveDecks()[0][spent],preDeck[spent]-1);
+assert.equal(liveDecks()[1][spent],preDeck[spent],'casting must not consume rival spell');
+assert.equal(R.current.players[0].spells[spent],preDeck[spent],'initial report remains immutable');
+assert.deepEqual(plain(R.initial.save),initialCounts);
+assert.deepEqual(plain(run("unitConfigs.wizard.abilities.conjure.config.spells")),originalConfig);
+R.complete('draw','fixture');assert.equal(R.rows[0].sameStartingSpells,true);tickTransition();
+assert.deepEqual(wizardDecks(data.savedState),[preDeck,preDeck]);
+assert(launch(data,54321));assert(R.current.verifiedInitial);
+assert.deepEqual(plain(R.current.players.map(p=>p.planner)),['legacy','graph174b']);
+assert.deepEqual(plain(liveDecks()),[preDeck,preDeck]);
+assert.notEqual(liveDecks()[0],liveDecks()[1]);
+R.complete('draw','fixture');tickTransition();
+let nextDeck;
+assert(launch(data,23456,()=>{nextDeck=plain(liveDecks()[0]);}));
+assert.notDeepEqual(nextDeck,preDeck,'each fresh pair draws its own deck');
+assert.deepEqual(plain(liveDecks()),[nextDeck,nextDeck]);
+R.complete('draw','fixture');tickTransition();
+// An incorrect saved second leg is NOT corrected by copying over its deck.
+const changedWizard=data.savedState.units.filter(u=>u.configName==='wizard')[1];
+changedWizard.abilities.conjure.config.spells[spent]++;
+assert(!launch(data,1));assert.equal(R.rows[3].status,'error');assert.match(R.rows[3].reason,/spell inventory mismatch/);
+assert.equal(S.roundIndex,0);tickTransition();assert(!R.active);
+
+// All non-independent participants receive the same full list, including
+// the normal unlimited sentinel -1. Independent armies do not participate.
+context.playersSettings=initialPlayers.map(p=>p.control===null?{...p,control:'computer',strategicPlanner:'graph173b'}:p);
+context.gameSettings.spellDistrib='unlimited';
+data=R.start({...equalOpts,games:1,paired:false});assert(launch(data,77));
+const threeDecks=liveDecks();assert.equal(threeDecks.length,3);
+assert(threeDecks.every(d=>Object.values(d).every(v=>v===-1)));
+assert.equal(new Set(threeDecks).size,3);
+assert.deepEqual(plain(threeDecks[0]),plain(threeDecks[2]));
+R.stop();tickTransition();
+context.gameSettings.spellDistrib=initialSettings.spellDistrib;context.playersSettings=plain(initialPlayers);
+
+// Ordinary or later opt-out games must not inherit the previous experiment.
+data=R.start({...opts,games:1,paired:false,sameStartingSpells:false});assert(launch(data,73));
+assert.notDeepEqual(plain(liveDecks()[0]),plain(liveDecks()[1]));
+assert.equal(R.report().options.sameStartingSpells,false);
+R.stop();tickTransition();
+assert.equal(R.rows[0].sameStartingSpells,false);
+assert.deepEqual(plain(run("unitConfigs.wizard.abilities.conjure.config.spells")),originalConfig);
+console.log('AI_TOURNAMENT_EQUAL_SPELLS_PASS: checkbox, generated deck, pair restore/verification, fresh decks, independent counts, unlimited, opt-out and no RNG draws');
+
 // Ordinary game still needs all enemy units gone, not just its wizard. Its save is restored too.
 run('resetMatchState()');scene.generateMap({width:40,height:30,seed:123});scene.initNewGame();
 const ordinary=context.players[0],opponent=context.players[1];
+assert.notDeepEqual(plain(liveDecks()[0]),plain(liveDecks()[1]),'ordinary game is not equalized');
 const fighter=addFighter(opponent);killWizard(opponent);
 ordinary.startTurn=()=>calls.push('ordinary game continues');
 context.cam={stopFollow(){}};C.attach(scene);
@@ -300,11 +375,22 @@ async function archiveTests()
 			async abort(){}
 		};}};}});
 	const drain=async()=>{for(let i=0;i<100;i++)await new Promise(r=>setImmediate(r));};
-	const traceOpts={...opts,games:2,paired:false,trace:true,traceMode:'all',traceChannels:['strategy','events'],traceLimitMiB:64};
+	const traceOpts={...opts,games:2,paired:false,sameStartingSpells:true,trace:true,traceMode:'all',traceChannels:['strategy','events'],traceLimitMiB:64};
 	assert(R.validate(traceOpts,initialPlayers));
 	assert(R.validate({...traceOpts,traceChannels:[]},initialPlayers,directory()));
 	context.playersSettings=plain(initialPlayers);
+	// The recorder's real set() snapshots the game at its first enabled channel.
+	// Capture that boundary in this fixture to verify that normalization precedes it.
+	let traceStart=null,manualExport=null;
+	const originalSet=context.AITraceRecorder.set;
+	context.AITraceRecorder.set=function(kind){if(!this.active())traceStart=run('buildGameSave(true)');originalSet.call(this,kind);};
+	context.AITraceRecorder.export=meta=>{manualExport=plain(meta);return true;};
 	data=R.start(traceOpts,directory());assert(launch(data,111));
+	assert.deepEqual(wizardDecks(traceStart),plain(liveDecks()));
+	assert.deepEqual(plain(R.current.players[0].spells),plain(R.current.players[1].spells));
+	R.traceButton.onclick();assert.equal(manualExport.sameStartingSpells,true);assert.equal(manualExport.number,1);
+	assert.equal(manualExport.status,'running');
+	assert.deepEqual(manualExport.players[0].spells,manualExport.players[1].spells);
 	assert.equal(context.AITraceRecorder.limitBytes,64*1024*1024);
 	R.complete('draw','fixture');tickTransition();await drain();
 	assert(R.saving);assert.equal(R.current.number,1);assert.equal(R.rows[0].trace.exportStatus,'pending');
@@ -315,12 +401,15 @@ async function archiveTests()
 	assert(!R.active&&!R.saving);assert.equal(context.AITraceRecorder.limitBytes,33554432);
 	const paths=[...files.keys()],manifest=JSON.parse(files.get(paths.find(p=>p.endsWith('summary.json'))));
 	assert.equal(manifest.active,false);assert.equal(manifest.games[1].trace.partial,true);
+	assert.equal(manifest.options.sameStartingSpells,true);assert(R.csv().split('\r\n')[0].includes('sameStartingSpells'));
 	assert.equal(manifest.summary.valid,1);assert.equal(manifest.summary.planners.legacy.drawRate,1);
 	assert.equal(manifest.averageDynamics.legacy[0].games,1);
 	for(const row of manifest.games)
 	{
 		const file=paths.find(p=>p.endsWith(row.trace.file));
-		assert(file);assert.equal(JSON.parse(files.get(file)).tournament.number,row.number);
+		assert(file);const meta=JSON.parse(files.get(file)).tournament;
+		assert.equal(meta.number,row.number);assert.equal(meta.sameStartingSpells,true);assert.equal(row.sameStartingSpells,true);
+		assert.deepEqual(meta.players[0].spells,meta.players[1].spells);
 		assert.deepEqual(row.trace.configuredChannels,['strategy','events']);
 	}
 	assert(paths.some(p=>p.endsWith('summary.csv')));

@@ -247,13 +247,13 @@ const AITraceRecorder={
 		parts.push(']}');
 		return new Blob(parts,{type:'application/json'});
 	},
-	export()
+	export(tournament=null)
 	{
 		if(!this.records.length)return false;
 		if(this.active())this.snapshot('export checkpoint');
 		try
 		{
-			const blob=this.buildBlob();
+			const blob=this.buildBlob(tournament);
 			const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='chaos-ai-trace-'+Date.now()+'.json';
 			document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);return true;
 		}

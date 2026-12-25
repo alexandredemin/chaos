@@ -41,6 +41,8 @@ Pair state: plain buildGameSave(true), исходные player slots/units/decks
 **T2.4 (реализовано, INF-D009):** единый DeveloperTools/F2, default OFF; release available=false. DevGameControl/DevConsole отделены; AITest/Monitor/Trace/Tournament остаются отдельными модулями. Generic facts, GameRunController/AsyncGuard сохранены; диагностический watchdog opt-in, tournament watchdog ON. Folder picker hotfix. Ручной browser smoke открыт. После T2.4 — отдельно AI Benchmark (AI-057/T3); S1.7.4b frozen.
 
 
+**T2.5 (реализовано, INF-D011/EXP-028):** optional identical starting spells before tournament snapshot/trace, fresh random deck per game/pair, independent spell use; fixed summon order и другие benchmark extensions отложены пользователем.
+
 Tactical Correctness: пользователь подтвердил достаточность T2 и согласовал правило Forced Progress только до первого actual non-JUMP special action в ходу. CORE-D010, EXP-023. После ручной проверки перейти к Defensive Tactics; не расширять Tournament или strategic policy в этом патче.
 
 TC2 (CORE-D011/EXP-025): согласованы safe-first Traffic yield с trap fallback, generic movementTrap capability, GUARD/HOLD/assembly slot eligibility и invalidation, корректное завершение MOVE trace при traffic. Реализовано; сравнить несколько игр и турнирные traces. Не менять cooperative group scheduler, tactical score/profiles, стратегические лимиты или benchmark в этом патче. Браузерное торможение — отдельная диагностика профилировщиком, пока без оптимизации на догадках.
